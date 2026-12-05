@@ -22,6 +22,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'user_manager.dart';
+import 'bible_local_store.dart';
 import 'app_safety.dart';
 import 'kategorial_config.dart';
 import 'info_surat_daerah_page.dart';
@@ -193,6 +194,10 @@ class _MainActivityState extends State<MainActivity> with WidgetsBindingObserver
     _authSubscription = _auth.authStateChanges().listen((user) {
       if (!mounted || user?.uid == _sessionUid) return;
       _sessionUid = user?.uid;
+      // GKII Cast must not keep showing the previous account's notes.
+      unawaited(SharedPreferences.getInstance()
+          .then(BibleLocalStore.clearCastOwner)
+          .catchError((Object _) {}));
       _churchSubscription?.cancel();
       unawaited(UserManager().reset().catchError((Object _) {}));
       Navigator.pushNamedAndRemoveUntil(context, '/login', (_) => false);

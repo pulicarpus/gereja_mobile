@@ -14,6 +14,13 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
 
+    <!-- GKII Cast (com.privatecast.sender) may read Alkitab notes after the user allows it once. -->
+    <permission
+        android:name="com.puli.gkiimobile.permission.READ_SERMON_NOTES"
+        android:label="membaca catatan Alkitab GKII Mobile"
+        android:description="@string/read_sermon_notes_desc"
+        android:protectionLevel="dangerous" />
+
     <application
         android:label="GKII Mobile"
         android:name="${applicationName}"
@@ -38,6 +45,13 @@
             </intent-filter>
         </activity>
         
+        <!-- Read-only notes for GKII Cast; also checks the caller package. -->
+        <provider
+            android:name=".SermonNotesProvider"
+            android:authorities="com.puli.gkiimobile.sermonnotes"
+            android:exported="true"
+            android:readPermission="com.puli.gkiimobile.permission.READ_SERMON_NOTES" />
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

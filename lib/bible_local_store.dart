@@ -10,6 +10,14 @@ class BibleLocalStore {
   final String? uid;
   BibleLocalStore(this.prefs, this.uid);
 
+  /// GKII Cast (presenter app on the same tablet) shows the notes of the
+  /// account that uses the Alkitab here, read-only, via SermonNotesProvider.
+  static const castOwnerKey = 'GKII_CAST_NOTES_OWNER';
+  Future<void> markCastOwner() =>
+      prefs.setString(castOwnerKey, uid == null ? 'guest' : 'user_$uid');
+  static Future<void> clearCastOwner(SharedPreferences prefs) =>
+      prefs.remove(castOwnerKey);
+
   String get _prefix => 'BIBLE_V2_${uid == null ? "guest" : "user_$uid"}_';
   String _key(String name) => '$_prefix$name';
   List<String> get noteKeys => prefs.getStringList(_key('notes')) ?? [];

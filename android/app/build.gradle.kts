@@ -64,6 +64,10 @@ dependencies {
     // Import the Firebase BoM
     implementation(platform("com.google.firebase:firebase-bom:33.0.0"))
     implementation("com.google.firebase:firebase-analytics")
+
+    // JVM tests for SermonNotesReader (GKII Cast notes link)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
 
 // KHUSUS REDMI PAD (AAPT2 BYPASS) - JANGAN DIHAPUS

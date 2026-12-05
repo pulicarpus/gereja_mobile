@@ -143,6 +143,7 @@ class _AlkitabPageState extends State<AlkitabPage> {
       _prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       _store = BibleLocalStore(_prefs, FirebaseAuth.instance.currentUser?.uid);
+      unawaited(_store.markCastOwner());
       final restored = BibleTranslation.fromFile(
         _prefs.getString(_positionKey('translation')),
       );

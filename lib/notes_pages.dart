@@ -46,6 +46,7 @@ class _NoteListPageState extends State<NoteListPage> {
       widget.prefs,
       FirebaseAuth.instance.currentUser?.uid,
     );
+    unawaited(_store.markCastOwner());
     _loadNotes();
   }
 

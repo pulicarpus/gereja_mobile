@@ -10,7 +10,6 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin'
       );
     }
-    // [KEAMANAN] Tidak dipakai aplikasi; ditutup untuk aplikasi (server/Admin SDK tidak terpengaruh).
     // ===================== [KEAMANAN] fungsi bantu =====================
     function kAkun() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
@@ -72,6 +71,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('jemaatId', '') == jemaatId;
     }
 
+    // [KEAMANAN] Tidak dipakai aplikasi; ditutup untuk aplikasi (server/Admin SDK tidak terpengaruh).
     match /pending_notifications/{docId} {
       allow read, write: if false;
     }

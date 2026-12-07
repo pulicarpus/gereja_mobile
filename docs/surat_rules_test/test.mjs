@@ -35,11 +35,14 @@ const db = (uid) => env.authenticatedContext(uid).firestore();
 function ambil(d, root, tahun = 2026, opts = {}) {
   const counter = d.doc(`${root}/surat_nomor/${tahun}`);
   const ref = d.collection(`${root}/surat_keluar`).doc(opts.id ?? undefined);
+  const urutan = opts.urutan ?? 'SU', kode = urutan === 'keluar' ? 'SU' : urutan;
   return d.runTransaction(async (tx) => {
     const c = await tx.get(counter);
-    const urut = (c.exists ? (c.data().keluar ?? 0) : 0) + 1;
-    tx.set(counter, { keluar: urut + (opts.lompat ?? 0), tahun }, { merge: true });
-    tx.set(ref, { nomor: `${String(urut).padStart(3, '0')}/BPJ-GKII.SILOAM/XII/${tahun}`, urut: urut + (opts.urutSalah ?? 0), tahun,
+    const lama = c.exists ? c.data() : {};
+    const urut = (lama[urutan] ?? 0) + 1;
+    tx.set(counter, { ...lama, [urutan]: urut + (opts.lompat ?? 0), tahun });
+    tx.set(ref, { nomor: `${String(urut).padStart(2, '0')}/${kode}-BPJ/GKII/XII/${tahun}`, urut: urut + (opts.urutSalah ?? 0), tahun,
+      urutan: opts.urutanDicatat ?? urutan, kode,
       tanggal: new Date(), jenis: 'UND', perihal: 'Undangan', tujuan: '', keterangan: '', status: 'terbit',
       dibuatOleh: opts.pembuat ?? d._uid, namaPembuat: 'x', dibuatPada: FV.serverTimestamp() });
     return ref.id;
@@ -51,7 +54,7 @@ function masuk(d, root, tahun = 2026) {
   return d.runTransaction(async (tx) => {
     const c = await tx.get(counter);
     const n = (c.exists ? (c.data().masuk ?? 0) : 0) + 1;
-    tx.set(counter, { masuk: n, tahun }, { merge: true });
+    tx.set(counter, { ...(c.exists ? c.data() : {}), masuk: n, tahun });
     tx.set(ref, { agenda: n, tahun, diterima: new Date(), nomorSurat: '1/X', pengirim: 'BPD', perihal: 'Undangan', keterangan: '',
       status: 'baru', dibuatOleh: d._uid, namaPembuat: 'x', dibuatPada: FV.serverTimestamp() });
     return ref.id;
@@ -74,6 +77,15 @@ await t('penghitung tidak boleh melompat', () => assertFails(ambil(as('admin1'),
 await t('nomor urut surat harus sama dengan penghitung', () => assertFails(ambil(as('admin1'), C1, 2026, { urutSalah: -1 })));
 await t('tidak boleh atas nama orang lain', () => assertFails(ambil(as('admin1'), C1, 2026, { pembuat: 'boss' })));
 await t('penghitung tidak boleh diturunkan', () => assertFails(as('admin1').doc(`${C1}/surat_nomor/2026`).set({ keluar: 1, tahun: 2026 })));
+await t('[pedoman] SK dan SKh punya urutan sendiri', async () => {
+  await assertSucceeds(ambil(as('admin1'), C1, 2026, { urutan: 'SK' }));
+  await assertSucceeds(ambil(as('admin1'), C1, 2026, { urutan: 'SKh' }));
+  await assertSucceeds(ambil(as('admin1'), C1, 2026, { urutan: 'SK' }));
+});
+await t('[pedoman] satu urutan untuk semua (pengaturan)', () => assertSucceeds(ambil(as('admin1'), C1, 2026, { urutan: 'keluar' })));
+await t('[pedoman] penghitung SK tidak boleh melompat', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'SK', lompat: 3 })));
+await t('[pedoman] urut harus cocok dengan penghitung yang dipakai', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'SK', urutanDicatat: 'SU' })));
+await t('[pedoman] penghitung asing ditolak', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'XYZ' })));
 await t('penghitung tidak boleh dihapus', () => assertFails(as('admin1').doc(`${C1}/surat_nomor/2026`).delete()));
 const id = await ambil(as('admin1'), C1);
 const doc = (u) => as(u).doc(`${C1}/surat_keluar/${id}`);
@@ -83,7 +95,7 @@ await t('ubah urut/tanggal ditolak', () => assertFails(doc('admin1').update({ ur
 await t('hapus surat ditolak (juga superadmin)', async () => { await assertFails(doc('admin1').delete()); await assertFails(doc('boss').delete()); });
 await t('batalkan boleh', () => assertSucceeds(doc('admin1').update({ status: 'batal', alasanBatal: 'ditunda', dibatalkanOleh: 'admin1', dibatalkanPada: FV.serverTimestamp() })));
 await t('surat BATAL terkunci', () => assertFails(doc('admin1').update({ status: 'terbit' })));
-await t('pengaturan: admin boleh', () => assertSucceeds(as('admin1').doc(`${C1}/surat_nomor/pengaturan`).set({ kodeUnit: 'BPJ-GKII.SLM', pakaiKodeJenis: false, diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }, { merge: true })));
+await t('pengaturan: admin boleh', () => assertSucceeds(as('admin1').doc(`${C1}/surat_nomor/pengaturan`).set({ badan: 'BPJ', lembaga: 'GKII', urutPerKode: true, diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }, { merge: true })));
 await t('pengaturan: jemaat ditolak', () => assertFails(as('jemaat').doc(`${C1}/surat_nomor/pengaturan`).set({ kodeUnit: 'X' })));
 await t('surat masuk: tandai selesai boleh, ubah pengirim ditolak', async () => {
   const m = await masuk(as('admin1'), C1);

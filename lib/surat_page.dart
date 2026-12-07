@@ -390,40 +390,49 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
   Future<void> _pengaturan() async {
     final p = await repo.pengaturan();
     if (!mounted) return;
-    final kode = TextEditingController(text: p.kodeUnit);
-    var jenis = p.pakaiKodeJenis;
+    final badan = TextEditingController(text: p.badan);
+    final lembaga = TextEditingController(text: p.lembaga);
+    var perKode = p.urutPerKode;
     final simpan = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
-          final contoh = formatNomorSurat(
-              urut: 1,
-              kodeUnit: bersihkanKode(kode.text).isEmpty ? '?' : bersihkanKode(kode.text),
-              tanggal: widget.now(),
-              kodeJenis: jenis ? 'UND' : null);
+          final b = bersihkanKode(badan.text), l = bersihkanKode(lembaga.text);
+          final contoh = SuratPengaturan(badan: b.isEmpty ? '?' : b, lembaga: l.isEmpty ? '?' : l, urutPerKode: perKode);
           return AlertDialog(
             title: const Text('Format nomor surat'),
             content: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Mengikuti pedoman penomoran surat GKII.', style: TextStyle(fontSize: 12, color: Colors.black54)),
                 TextField(
-                  key: const Key('kodeUnitField'),
-                  controller: kode,
+                  key: const Key('badanField'),
+                  controller: badan,
                   textCapitalization: TextCapitalization.characters,
-                  decoration: InputDecoration(labelText: 'Kode unit', helperText: 'Bawaan: ${widget.scope.kodeBawaan}'),
+                  decoration: InputDecoration(labelText: 'Badan yang mengeluarkan surat', helperText: 'Bawaan: ${widget.scope.badan}'),
+                  onChanged: (_) => set(() {}),
+                ),
+                TextField(
+                  key: const Key('lembagaField'),
+                  controller: lembaga,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(labelText: 'Lembaga', helperText: 'Bawaan: GKII'),
                   onChanged: (_) => set(() {}),
                 ),
                 SwitchListTile(
-                  key: const Key('kodeJenisSwitch'),
+                  key: const Key('urutPerKodeSwitch'),
                   contentPadding: EdgeInsets.zero,
-                  value: jenis,
-                  title: const Text('Sertakan kode jenis surat'),
-                  subtitle: const Text('mis. UND untuk undangan, SK untuk surat keputusan'),
-                  onChanged: (v) => set(() => jenis = v),
+                  value: perKode,
+                  title: const Text('Nomor urut terpisah per kode surat'),
+                  subtitle: Text(perKode ? 'SKh, SK dan SU masing-masing mulai dari 01' : 'Satu nomor urut untuk semua surat keluar'),
+                  onChanged: (v) => set(() => perKode = v),
                 ),
                 const Text('Contoh nomor:', style: TextStyle(color: Colors.black54)),
-                Text(contoh, key: const Key('contohNomor'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                for (final k in kodeSurat.keys)
+                  Text(contoh.contoh(k, widget.now()), key: Key('contohNomor$k'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 8),
-                const Text('Nomor urut mulai lagi dari 001 setiap tahun. Perubahan hanya berlaku untuk nomor berikutnya.',
+                const Text('SKh = Surat Khusus (nikah, baptisan, persembahan anak, sertifikat, piagam) · SK = Surat Keputusan · '
+                    'SU = Surat Umum (undangan, pemberitahuan, permohonan, rekomendasi, himbauan, pengantar).\n'
+                    'Nomor urut mulai lagi dari 01 setiap tahun. Perubahan hanya berlaku untuk nomor berikutnya.',
                     style: TextStyle(fontSize: 12, color: Colors.black54)),
               ]),
             ),
@@ -435,7 +444,10 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
         },
       ),
     );
-    if (simpan == true && mounted) await _jalan(() => repo.simpanPengaturan(SuratPengaturan(kode.text, jenis), uid), 'Format nomor disimpan');
+    if (simpan == true && mounted) {
+      await _jalan(
+          () => repo.simpanPengaturan(SuratPengaturan(badan: badan.text, lembaga: lembaga.text, urutPerKode: perKode), uid), 'Format nomor disimpan');
+    }
   }
 
   Future<void> _exportPdf() async {
@@ -567,8 +579,9 @@ class _FormKeluarState extends State<_FormKeluar> {
           DropdownButtonFormField<String>(
             key: const Key('jenisSurat'),
             initialValue: jenis,
+            isExpanded: true,
             decoration: const InputDecoration(labelText: 'Jenis surat'),
-            items: [for (final e in suratJenis.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            items: [for (final e in suratJenisKode.entries) DropdownMenuItem(value: e.key, child: Text('${e.value.label} (${e.value.kode})'))],
             onChanged: (v) => setState(() => jenis = v!),
           ),
         ],
@@ -581,8 +594,8 @@ class _FormKeluarState extends State<_FormKeluar> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: Colors.indigo.shade50, borderRadius: BorderRadius.circular(12)),
             child: Text(
-              'Nomor akan berbentuk:\n${formatNomorSurat(urut: 0, kodeUnit: p.kodeUnit, tanggal: tanggal, kodeJenis: p.pakaiKodeJenis ? jenis : null).replaceFirst('000', '###')}\n'
-              '### = nomor urut berikutnya tahun ${tanggal.year}, diberikan saat disimpan.',
+              'Nomor akan berbentuk:\n${p.contoh(kodeSuratUntuk(jenis), tanggal, urut: 0).replaceFirst('00', '##')}\n'
+              '## = nomor urut ${p.urutPerKode ? '${kodeSuratUntuk(jenis)} ' : ''}berikutnya tahun ${tanggal.year}, diberikan saat disimpan.',
               key: const Key('pratinjauNomor'),
             ),
           ),

@@ -11,16 +11,34 @@ Branch `feat/surat-menyurat` (dari `feat/gkii-cast-notes-link`).
 Gembala, BPJ, pengurus dan jemaat biasa tidak melihat menunya; jika halaman dibuka paksa muncul "Menu Surat hanya untuk admin dan superadmin".
 
 ## Format nomor
-Tidak ditemukan pedoman resmi GKII yang terbit di web. Pola diambil dari surat GKII yang ada,
-misalnya SK BPP **120/BPP-GKII/V/2010**: `nomor urut / kode badan pengurus / bulan Romawi / tahun`.
+Mengikuti **pedoman penomoran surat GKII** (lampiran pedoman BPD Ketungau, contoh Agustus 2024,
+difoto Bos 27 Sep 2026):
 
-- Jemaat: `007/BPJ-GKII.SILOAM/XII/2026`
-- Daerah: `007/BPD-GKII.BELITANG/XII/2026`
-- Opsional (Pengaturan): kode jenis surat, mis. `007/UND/BPJ-GKII.SILOAM/XII/2026`.
-- Kode unit bawaan dibuat dari nama jemaat/daerah; admin bisa menggantinya di ⚙ Pengaturan
-  (berlaku untuk nomor berikutnya saja).
-- Satu urutan per unit per tahun; mulai lagi dari 001 setiap 1 Januari. Bulan dan tahun nomor
-  mengikuti tanggal surat.
+```
+01/SK-BPJ/GKII/VIII/2024
+01 = nomor urut surat   SK = kode surat   BPJ = badan yang mengeluarkan surat
+GKII = lembaga          VIII = bulan surat dikeluarkan   2024 = tahun
+```
+
+| Kode | Arti | Jenis yang bisa dipilih |
+| --- | --- | --- |
+| SKh | Surat Khusus | Surat Nikah, Surat Baptisan, Surat Persembahan Anak, Sertifikat, Piagam |
+| SK | Surat Keputusan | Surat Keputusan |
+| SU | Surat Umum | Undangan, Pemberitahuan, Permohonan, Rekomendasi, Himbauan, Pengantar, Surat Umum lainnya |
+
+- Jemaat: `01/SU-BPJ/GKII/XII/2026`; daerah: `01/SK-BPD/GKII/XII/2026` (seperti SK BPD Malinau
+  `139/SK-BPD/GKII/Malinau/IV/2019`, tanpa nama daerah sesuai pedoman).
+- Nomor urut minimal 2 digit (01, 02, … 99, 100).
+- Pedoman tidak menyebut apakah urutan terpisah per kode. **Bawaan: terpisah per kode**
+  (SKh, SK, SU masing-masing mulai 01, seperti contoh di pedoman yang semuanya 01). Di
+  ⚙ Pengaturan bisa diganti menjadi satu urutan untuk semua surat keluar.
+- ⚙ Pengaturan juga bisa mengganti kode badan (bawaan BPJ/BPD) dan lembaga (bawaan GKII).
+  Perubahan hanya berlaku untuk nomor berikutnya.
+- Mulai lagi dari 01 setiap 1 Januari. Bulan dan tahun mengikuti tanggal surat.
+- Surat yang sudah terbit dengan format lama tetap tersimpan dengan nomor lamanya.
+
+Riset sebelumnya (contoh nomor di web): BPP `120/BPP-GKII/V/2010`, BPW Kaltim
+`03/III-6/BPW-GKII-KT/I/2008`, BPJ Mazmur Temindung `002/II-a/BPJ/GKII/MTS/VIII/2018`.
 
 ## Aturan
 - Nomor diambil dalam satu transaksi Firestore → tidak pernah dobel. Perlu internet.
@@ -35,8 +53,9 @@ misalnya SK BPP **120/BPP-GKII/V/2010**: `nomor urut / kode badan pengurus / bul
 ```
 churches/{churchId}/surat_keluar/{id}
 churches/{churchId}/surat_masuk/{id}
-churches/{churchId}/surat_nomor/{tahun}        {keluar: n, masuk: n}
-churches/{churchId}/surat_nomor/pengaturan     {kodeUnit, pakaiKodeJenis}
+churches/{churchId}/surat_nomor/{tahun}        {SKh: n, SK: n, SU: n, keluar: n, masuk: n, tahun}
+churches/{churchId}/surat_nomor/pengaturan     {badan, lembaga, urutPerKode}
+surat_keluar: ... urut, urutan (SKh/SK/SU atau keluar), kode, jenis ...
 surat_daerah/{nama daerah huruf kecil}/...     (struktur yang sama)
 ```
 
@@ -71,16 +90,16 @@ yang dikirim Bos (7 Des 2026) dengan dua perubahan, ditandai `[SURAT]`:
    - **Chat daerah**: tulis hanya admin daerah itu dan superadmin (aplikasi hanya membaca).
    - **`pending_notifications`**: tertutup untuk aplikasi (hanya server/Cloud Functions).
 
-Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 83/83 lulus:
-32 tes surat + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
+Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 88/88 lulus:
+37 tes surat (termasuk penghitung per kode SKh/SK/SU) + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
 pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Amin).
 
 ## Tes
-`test/surat_test.dart` (16): format (pola 120/BPP-GKII/V/2010), urutan & reset tahunan,
+`test/surat_test.dart`: format, urutan & reset tahunan,
 nomor berbeda untuk pengambilan bersamaan, BATAL tidak dipakai ulang, ubah tidak mengubah
 nomor, pengaturan kode, urutan jemaat vs daerah terpisah, agenda surat masuk, pencarian,
 hak akses (admin gereja sendiri/admin daerah sendiri/superadmin saja), dan alur halaman.
-Seluruh suite: 219/219 lulus.
+Sekarang 19 tes (format persis seperti pedoman, urutan per kode, satu urutan, surat masuk/keluar tidak saling menimpa penghitung). Seluruh suite: 222/222 lulus.
 
 ## Status
 IMPLEMENTED · HOST TESTED (Flutter + Firestore Emulator) · DEVICE UNVERIFIED.

@@ -339,7 +339,7 @@ service cloud.firestore {
           && suratAkun().get('adminDaerahArea', '') != ''
           && pdRegionKey(suratAkun().get('adminDaerahArea', '')) == key));
     }
-    // Penghitung hanya boleh naik tepat 1 (atau tetap), dan dibuat mulai dari 1.
+    // Penghitung hanya boleh naik tepat 1 (atau tetap), dan dibuat mulai dari 1 (atau belum ada).
     function suratNaik(field) {
       return resource == null
         ? request.resource.data.get(field, 1) == 1
@@ -347,8 +347,9 @@ service cloud.firestore {
           || request.resource.data.get(field, 0) == resource.data.get(field, 0));
     }
     function suratCounterOk() {
-      return request.resource.data.keys().hasOnly(['keluar', 'masuk', 'tahun'])
-        && suratNaik('keluar') && suratNaik('masuk');
+      return request.resource.data.keys().hasOnly(['keluar', 'masuk', 'tahun', 'SKh', 'SK', 'SU'])
+        && suratNaik('keluar') && suratNaik('masuk')
+        && suratNaik('SKh') && suratNaik('SK') && suratNaik('SU');
     }
     // Surat baru harus memakai nomor urut yang sama dengan penghitung sesudah transaksi.
     function suratKeluarBaruOk(counterPath) {
@@ -357,7 +358,11 @@ service cloud.firestore {
         && request.resource.data.nomor is string
         && request.resource.data.status == 'terbit'
         && request.resource.data.dibuatOleh == request.auth.uid
-        && getAfter(counterPath).data.get('keluar', 0) == request.resource.data.urut;
+        // urutan = penghitung yang dipakai: per kode surat (SKh/SK/SU) atau satu untuk semua (keluar).
+        && request.resource.data.urutan in ['keluar', 'SKh', 'SK', 'SU']
+        && getAfter(counterPath).data.get(request.resource.data.urutan, 0) == request.resource.data.urut
+        // ...dan penghitung itu memang naik 1 di transaksi yang sama.
+        && (exists(counterPath) ? get(counterPath).data.get(request.resource.data.urutan, 0) : 0) == request.resource.data.urut - 1;
     }
     function suratMasukBaruOk(counterPath) {
       return request.resource.data.tahun is int

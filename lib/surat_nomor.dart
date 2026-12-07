@@ -1,12 +1,18 @@
 // Surat Masuk & Surat Keluar — penomoran dan buku agenda surat.
 //
-// Pola nomor mengikuti surat resmi GKII yang ditemukan, misalnya
-// SK BPP "120/BPP-GKII/V/2010": nomor urut / kode badan pengurus /
-// bulan (angka Romawi) / tahun. Untuk jemaat dan daerah:
-//   007/BPJ-GKII.SILOAM/XII/2026   (Badan Pengurus Jemaat)
-//   007/BPD-GKII.BELITANG/XII/2026 (Badan Pengurus Daerah)
-// Satu urutan per unit per tahun (mulai lagi dari 001 setiap 1 Januari).
-// Kode jenis surat (SK, UND, ...) opsional lewat Pengaturan.
+// Nomor mengikuti pedoman penomoran surat GKII (lampiran pedoman BPD
+// Ketungau, Agustus 2024):
+//   01/SK-BPJ/GKII/VIII/2024
+//   01 = nomor urut, SK = kode surat, BPJ = badan yang mengeluarkan surat,
+//   GKII = lembaga, VIII = bulan, 2024 = tahun.
+// Kode surat:
+//   SKh = Surat Khusus (nikah, baptisan, persembahan anak, sertifikat, piagam)
+//   SK  = Surat Keputusan
+//   SU  = Surat Umum (undangan, pemberitahuan, permohonan, rekomendasi,
+//         himbauan, pengantar)
+// Badan: BPJ untuk jemaat, BPD untuk daerah. Nomor urut mulai lagi dari 01
+// setiap tahun; bawaannya terpisah per kode surat (SKh, SK, SU), dan lewat
+// Pengaturan bisa dibuat satu urutan untuk semua kode.
 //
 // Nomor diambil di server dalam satu transaksi: dua admin yang menekan
 // "Ambil Nomor" bersamaan selalu mendapat nomor berbeda. Nomor yang sudah
@@ -16,17 +22,38 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'region_names.dart';
 
-const suratJenis = <String, String>{
-  'UMUM': 'Surat Umum',
-  'UND': 'Undangan',
-  'KET': 'Surat Keterangan',
+const kodeSurat = <String, String>{
+  'SKh': 'Surat Khusus',
   'SK': 'Surat Keputusan',
+  'SU': 'Surat Umum',
+};
+
+/// Jenis surat yang bisa dipilih, dengan kode suratnya menurut pedoman.
+const suratJenisKode = <String, ({String label, String kode})>{
+  'NIKAH': (label: 'Surat Nikah', kode: 'SKh'),
+  'BAPTIS': (label: 'Surat Baptisan', kode: 'SKh'),
+  'ANAK': (label: 'Surat Persembahan Anak', kode: 'SKh'),
+  'SERTIFIKAT': (label: 'Sertifikat', kode: 'SKh'),
+  'PIAGAM': (label: 'Piagam', kode: 'SKh'),
+  'SK': (label: 'Surat Keputusan', kode: 'SK'),
+  'UND': (label: 'Surat Undangan', kode: 'SU'),
+  'PMB': (label: 'Surat Pemberitahuan', kode: 'SU'),
+  'PMH': (label: 'Surat Permohonan', kode: 'SU'),
+  'REK': (label: 'Surat Rekomendasi', kode: 'SU'),
+  'HIMB': (label: 'Surat Himbauan', kode: 'SU'),
+  'PNG': (label: 'Surat Pengantar', kode: 'SU'),
+  'UMUM': (label: 'Surat Umum lainnya', kode: 'SU'),
+};
+
+/// Label untuk tampilan, termasuk jenis lama yang tidak dipilih lagi.
+final suratJenis = <String, String>{
+  for (final e in suratJenisKode.entries) e.key: e.value.label,
+  'KET': 'Surat Keterangan',
   'ST': 'Surat Tugas',
   'SE': 'Surat Edaran',
-  'REK': 'Rekomendasi',
-  'PMB': 'Pemberitahuan',
-  'PMH': 'Permohonan',
 };
+
+String kodeSuratUntuk(String jenis) => suratJenisKode[jenis]?.kode ?? 'SU';
 
 String bulanRomawi(int month) {
   const r = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -34,31 +61,12 @@ String bulanRomawi(int month) {
   return r[month - 1];
 }
 
-/// "GKII Siloam Tuka" -> "SILOAM.TUKA"; the word GKII/Jemaat/Daerah is dropped.
-String singkatanUnit(String nama) {
-  final words = nama
-      .toUpperCase()
-      .replaceAll(RegExp(r'[^A-Z0-9 ]'), ' ')
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty && !const {'GKII', 'GEREJA', 'JEMAAT', 'DAERAH', 'KEMAH', 'INJIL', 'INDONESIA'}.contains(w))
-      .take(2)
-      .toList();
-  return words.isEmpty ? 'X' : words.join('.');
-}
+/// Huruf dan angka saja: tanda "/" atau "-" akan merusak bentuk nomor.
+String bersihkanKode(String kode) => kode.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
-/// Only letters, digits, dot and dash: a "/" would break the number.
-String bersihkanKode(String kode) => kode.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9.\-]'), '').replaceAll(RegExp(r'[.\-]{2,}'), '-');
-
-String formatNomorSurat({required int urut, required String kodeUnit, required DateTime tanggal, String? kodeJenis}) {
-  final parts = [
-    urut.toString().padLeft(3, '0'),
-    if (kodeJenis != null && kodeJenis.isNotEmpty) kodeJenis,
-    kodeUnit,
-    bulanRomawi(tanggal.month),
-    '${tanggal.year}',
-  ];
-  return parts.join('/');
-}
+/// 01/SK-BPJ/GKII/VIII/2024
+String formatNomorSurat({required int urut, required String kode, required String badan, String lembaga = 'GKII', required DateTime tanggal}) =>
+    [urut.toString().padLeft(2, '0'), '$kode-$badan', lembaga, bulanRomawi(tanggal.month), '${tanggal.year}'].join('/');
 
 /// Where the letters of a church or of a region live.
 class SuratScope {
@@ -72,16 +80,21 @@ class SuratScope {
         nama = area;
 
   String get badan => daerah ? 'BPD' : 'BPJ';
-  String get kodeBawaan => '$badan-GKII.${singkatanUnit(nama)}';
 
   DocumentReference<Map<String, dynamic>> root(FirebaseFirestore db) =>
       daerah ? db.collection('surat_daerah').doc(regionNameKey(id).replaceAll('/', '_')) : db.collection('churches').doc(id);
 }
 
 class SuratPengaturan {
-  final String kodeUnit;
-  final bool pakaiKodeJenis;
-  const SuratPengaturan(this.kodeUnit, this.pakaiKodeJenis);
+  final String badan;
+  final String lembaga;
+
+  /// true: SKh, SK dan SU masing-masing punya nomor urut sendiri (bawaan).
+  /// false: satu nomor urut untuk semua surat keluar.
+  final bool urutPerKode;
+  const SuratPengaturan({required this.badan, this.lembaga = 'GKII', this.urutPerKode = true});
+
+  String contoh(String kode, DateTime t, {int urut = 1}) => formatNomorSurat(urut: urut, kode: kode, badan: badan, lembaga: lembaga, tanggal: t);
 }
 
 class SuratRepository {
@@ -107,16 +120,22 @@ class SuratRepository {
 
   Future<SuratPengaturan> pengaturan() async {
     final d = (await _pengaturan.get()).data() ?? const {};
-    final kode = bersihkanKode('${d['kodeUnit'] ?? ''}');
-    return SuratPengaturan(kode.isEmpty ? scope.kodeBawaan : kode, d['pakaiKodeJenis'] == true);
+    final badan = bersihkanKode('${d['badan'] ?? ''}');
+    final lembaga = bersihkanKode('${d['lembaga'] ?? ''}');
+    return SuratPengaturan(
+      badan: badan.isEmpty ? scope.badan : badan,
+      lembaga: lembaga.isEmpty ? 'GKII' : lembaga,
+      urutPerKode: d['urutPerKode'] != false,
+    );
   }
 
   Future<void> simpanPengaturan(SuratPengaturan p, String uid) async {
-    final kode = bersihkanKode(p.kodeUnit);
-    if (kode.isEmpty) throw ArgumentError('Kode unit kosong');
+    final badan = bersihkanKode(p.badan), lembaga = bersihkanKode(p.lembaga);
+    if (badan.isEmpty || lembaga.isEmpty) throw ArgumentError('Kode badan dan lembaga wajib diisi');
     await _pengaturan.set({
-      'kodeUnit': kode,
-      'pakaiKodeJenis': p.pakaiKodeJenis,
+      'badan': badan,
+      'lembaga': lembaga,
+      'urutPerKode': p.urutPerKode,
       'diubahOleh': uid,
       'diubahPada': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
@@ -134,16 +153,21 @@ class SuratRepository {
   }) async {
     if (perihal.trim().isEmpty) throw ArgumentError('Perihal wajib diisi');
     final p = await pengaturan();
+    final kode = kodeSuratUntuk(jenis);
+    // Field penghitung: per kode surat (SKh/SK/SU) atau satu untuk semua ('keluar').
+    final urutan = p.urutPerKode ? kode : 'keluar';
     final ref = keluar.doc();
     final counter = _counter(tanggal.year);
     final nomor = await _berurutan(() => db.runTransaction((tx) async {
           final c = await tx.get(counter);
-          final urut = ((c.data()?['keluar'] as num?)?.toInt() ?? 0) + 1;
-          final nomor = formatNomorSurat(urut: urut, kodeUnit: p.kodeUnit, tanggal: tanggal, kodeJenis: p.pakaiKodeJenis ? jenis : null);
-          tx.set(counter, {'keluar': urut, 'tahun': tanggal.year}, SetOptions(merge: true));
+          final urut = ((c.data()?[urutan] as num?)?.toInt() ?? 0) + 1;
+          final nomor = p.contoh(kode, tanggal, urut: urut);
+          tx.set(counter, {...?c.data(), urutan: urut, 'tahun': tanggal.year});
           tx.set(ref, {
             'nomor': nomor,
             'urut': urut,
+            'urutan': urutan,
+            'kode': kode,
             'tahun': tanggal.year,
             'tanggal': Timestamp.fromDate(DateTime(tanggal.year, tanggal.month, tanggal.day)),
             'jenis': jenis,
@@ -203,7 +227,7 @@ class SuratRepository {
     final agenda = await _berurutan(() => db.runTransaction((tx) async {
           final c = await tx.get(counter);
           final n = ((c.data()?['masuk'] as num?)?.toInt() ?? 0) + 1;
-          tx.set(counter, {'masuk': n, 'tahun': diterima.year}, SetOptions(merge: true));
+          tx.set(counter, {...?c.data(), 'masuk': n, 'tahun': diterima.year});
           tx.set(ref, {
             'agenda': n,
             'tahun': diterima.year,
@@ -235,7 +259,7 @@ class SuratRepository {
 
 /// Search by number, subject, addressee/sender (every word, any order).
 bool suratCocok(Map<String, dynamic> d, String query) {
-  final hay = [d['nomor'], d['nomorSurat'], d['perihal'], d['tujuan'], d['pengirim'], d['keterangan'], suratJenis[d['jenis']]]
+  final hay = [d['nomor'], d['nomorSurat'], d['perihal'], d['tujuan'], d['pengirim'], d['keterangan'], suratJenis[d['jenis']], kodeSurat[d['kode']]]
       .whereType<String>()
       .join(' ')
       .toLowerCase();

@@ -53,8 +53,27 @@ yang dikirim Bos (7 Des 2026) dengan dua perubahan, ditandai `[SURAT]`:
    hanya naik 1; nomor urut surat harus sama dengan penghitung; nomor, urut, tahun, tanggal
    dan pembuat tidak bisa diubah; surat BATAL terkunci; tidak ada yang bisa menghapus.
 
-Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 32/32 lulus,
-termasuk 3 tes bahwa perilaku lama (jadwal, dokumen gereja, data jemaat) tidak berubah.
+3. Perbaikan keamanan, ditandai `[KEAMANAN]`, mengikuti izin yang sudah dipakai aplikasi
+   (`app_safety.dart`, Kelola Anggota):
+   - **Akun (`users`)**: hanya superadmin yang bisa memberi/mengubah `superadmin`,
+     `adminDaerahArea`, `isBlocked`, atau memindah gereja. Admin hanya bisa mengubah
+     `role` (user/admin/gembala), `isPengurus`, `kelompok`, `daerah` milik anggota
+     gerejanya sendiri, bukan dirinya sendiri dan bukan superadmin. Pengguna sendiri hanya
+     data profil; memilih gereja hanya sekali saat daftar; `jemaatId` hanya lewat tautan sah.
+   - **Data jemaat (`churches/{id}/jemaat`) dan aset (`aset_gereja`, `churches/{id}/aset`)**:
+     tulis hanya admin gereja itu dan superadmin; membaca tetap semua yang login.
+     Tautan "Profil Saya" (isi `uid` kosong dengan akun sendiri) tetap jalan.
+   - **Lagu (`songs`)**: tulis hanya admin/superadmin.
+   - **Kamus (`kamus_global`)**: semua boleh menambah kata baru; ubah/hapus hanya superadmin.
+   - **Pokok doa (`prayers`)**: buat atas nama sendiri; isi diubah pemilik; semua boleh
+     menambah Amin (tanpa menghapus Amin orang lain); hapus oleh pemilik, admin gereja itu,
+     superadmin.
+   - **Chat daerah**: tulis hanya admin daerah itu dan superadmin (aplikasi hanya membaca).
+   - **`pending_notifications`**: tertutup untuk aplikasi (hanya server/Cloud Functions).
+
+Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 83/83 lulus:
+32 tes surat + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
+pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Amin).
 
 ## Tes
 `test/surat_test.dart` (16): format (pola 120/BPP-GKII/V/2010), urutan & reset tahunan,

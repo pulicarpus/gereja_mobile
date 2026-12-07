@@ -102,6 +102,137 @@ await t('admin gereja biasa ditolak di surat daerah', () => assertFails(ambil(as
 await t('superadmin boleh di surat daerah', () => assertSucceeds(as('boss').collection(`${BL}/surat_keluar`).get()));
 await t('belum login ditolak', () => assertFails(env.unauthenticatedContext().firestore().collection(`${C1}/surat_keluar`).get()));
 
+
+// ======================= KEAMANAN: akun, jemaat, aset, lagu, kamus, doa =======================
+await seed();
+await env.withSecurityRulesDisabled(async (c) => {
+  const d = c.firestore();
+  await d.doc('churches/C2').set({ namaGereja: 'Lain', daerah: 'Sintang' });
+  await d.doc('users/anggota').set({ role: 'user', churchId: 'C1', jemaatId: '', kelompok: 'Umum', isPengurus: false });
+  await d.doc('users/anggotaLain').set({ role: 'user', churchId: 'C2', jemaatId: '' });
+  await d.doc('users/baru').set({ role: 'user', churchId: '', jemaatId: '', isBlocked: false });
+  await d.doc('churches/C1/jemaat/J1').set({ namaLengkap: 'Andi', uid: '' });
+  await d.doc('churches/C1/jemaat/J2').set({ namaLengkap: 'Budi', uid: 'orangLain' });
+  await d.doc('churches/C2/jemaat/K1').set({ namaLengkap: 'Citra', uid: '' });
+  await d.doc('aset_gereja/A1').set({ gerejaId: 'C1', nama: 'Kursi' });
+  await d.doc('songs/S1').set({ judul: 'Lagu', nomor: '1' });
+  await d.doc('kamus_global/kasih').set({ kata_asli: 'kasih', arti: 'cinta' });
+  await d.doc('prayers/P1').set({ uid: 'anggota', churchId: 'C1', isiDoa: 'Doa', isPrivat: false, daftarAmin: [] });
+});
+const u = (uid, path) => as(uid).doc(path);
+
+// --- Celah 1: admin menjadikan dirinya superadmin
+await t('admin TIDAK bisa menjadikan dirinya superadmin', () => assertFails(u('admin1', 'users/admin1').update({ role: 'superadmin' })));
+await t('admin TIDAK bisa mengangkat orang lain jadi superadmin', () => assertFails(u('admin1', 'users/anggota').update({ role: 'superadmin', isPengurus: false })));
+await t('admin TIDAK bisa membuat akun superadmin baru', () => assertFails(u('admin1', 'users/siluman').set({ role: 'superadmin', churchId: 'C1' })));
+await t('admin TIDAK bisa pindah ke gereja lain sendiri', () => assertFails(u('admin1', 'users/admin1').update({ churchId: 'C2', churchName: 'Lain' })));
+await t('admin TIDAK bisa memberi jabatan daerah', () => assertFails(u('admin1', 'users/anggota').update({ adminDaerahArea: 'Belitang' })));
+await t('admin TIDAK bisa memblokir/membuka blokir', () => assertFails(u('admin1', 'users/blokir').update({ isBlocked: false })));
+await t('admin TIDAK bisa mengubah akun gereja lain', () => assertFails(u('admin1', 'users/anggotaLain').update({ role: 'admin', isPengurus: false })));
+await t('admin TIDAK bisa menurunkan admin lain', () => assertFails(u('admin1', 'users/blokir').update({ role: 'user', isPengurus: false })));
+await t('jemaat TIDAK bisa menjadikan dirinya pengurus', () => assertFails(u('anggota', 'users/anggota').update({ isPengurus: true })));
+await t('jemaat TIDAK bisa menjadikan dirinya admin', () => assertFails(u('anggota', 'users/anggota').update({ role: 'admin' })));
+await t('admin TIDAK bisa menghapus akun orang lain', () => assertFails(u('admin1', 'users/anggota').delete()));
+// alur aplikasi yang harus tetap jalan
+await t('[aplikasi] Kelola Anggota: admin angkat jemaat jadi admin', () => assertSucceeds(u('admin1', 'users/anggota').update({ role: 'admin', isPengurus: false })));
+await t('[aplikasi] Kelola Anggota: admin turunkan kembali jadi jemaat', async () => {
+  await env.withSecurityRulesDisabled((c) => c.firestore().doc('users/anggota').update({ role: 'user' }));
+  await assertSucceeds(u('admin1', 'users/anggota').update({ kelompok: 'Pemuda', isPengurus: false }));
+  await assertSucceeds(u('admin1', 'users/anggota').update({ isPengurus: true }));
+});
+await t('[aplikasi] superadmin tetap bisa semuanya', async () => {
+  await assertSucceeds(u('boss', 'users/anggota').update({ adminDaerahArea: 'Belitang', isBlocked: false }));
+  await assertSucceeds(u('boss', 'users/anggotaLain').update({ churchId: 'C1', role: 'user' }));
+});
+await t('[aplikasi] daftar akun baru (jemaat biasa)', () => assertSucceeds(u('pendatang', 'users/pendatang').set({ uid: 'pendatang', role: 'user', isBlocked: false, churchId: '', churchName: '', jemaatId: '', isPengurus: false, daerah: '' })));
+await t('[aplikasi] daftar dengan jabatan ditolak', () => assertFails(u('pendatang2', 'users/pendatang2').set({ role: 'admin', churchId: 'C1' })));
+await t('[aplikasi] kode undangan: pilih gereja pertama kali', () => assertSucceeds(u('baru', 'users/baru').update({ churchId: 'C1', churchName: 'Siloam' })));
+await t('pindah gereja sendiri setelah terdaftar ditolak', () => assertFails(u('baru', 'users/baru').update({ churchId: 'C2', churchName: 'Lain' })));
+await t('[aplikasi] ubah nama/foto profil sendiri', () => assertSucceeds(u('anggota', 'users/anggota').update({ namaLengkap: 'Andi S', photoUrl: null })));
+
+// --- Celah 2: data jemaat & aset
+await t('jemaat TIDAK bisa mengubah data jemaat', () => assertFails(u('anggota', 'churches/C1/jemaat/J2').update({ namaLengkap: 'X' })));
+await t('jemaat TIDAK bisa menghapus data jemaat', () => assertFails(u('anggota', 'churches/C1/jemaat/J2').delete()));
+await t('jemaat TIDAK bisa menambah data jemaat', () => assertFails(u('anggota', 'churches/C1/jemaat/J9').set({ namaLengkap: 'Palsu' })));
+await t('admin gereja lain TIDAK bisa mengubah data jemaat', () => assertFails(u('admin2', 'churches/C1/jemaat/J1').update({ namaLengkap: 'X' })));
+await t('[aplikasi] admin gereja ini tambah/ubah/hapus jemaat', async () => {
+  await assertSucceeds(u('admin1', 'churches/C1/jemaat/J3').set({ namaLengkap: 'Dedi', uid: '' }));
+  await assertSucceeds(u('admin1', 'churches/C1/jemaat/J3').update({ namaLengkap: 'Dedi S' }));
+  await assertSucceeds(u('admin1', 'churches/C1/jemaat/J3').delete());
+});
+await t('[aplikasi] Profil Saya: tautkan akun ke data jemaat sendiri', async () => {
+  const d = as('anggota');
+  await assertSucceeds(d.runTransaction(async (tx) => {
+    await tx.get(d.doc('churches/C1/jemaat/J1'));
+    tx.update(d.doc('churches/C1/jemaat/J1'), { uid: 'anggota' });
+    tx.update(d.doc('users/anggota'), { jemaatId: 'J1', kelompok: 'Umum' });
+  }));
+});
+await t('menautkan ke data jemaat milik orang lain ditolak', async () => {
+  const d = as('baru');
+  await assertFails(d.runTransaction(async (tx) => {
+    await tx.get(d.doc('churches/C1/jemaat/J2'));
+    tx.update(d.doc('churches/C1/jemaat/J2'), { uid: 'baru' });
+    tx.update(d.doc('users/baru'), { jemaatId: 'J2', kelompok: 'Umum' });
+  }));
+});
+await t('mengisi jemaatId tanpa tautan sah ditolak', () => assertFails(u('baru', 'users/baru').update({ jemaatId: 'J2' })));
+await t('jemaat TIDAK bisa mengubah/menghapus aset', async () => {
+  await assertFails(u('anggota', 'aset_gereja/A1').update({ nama: 'X' }));
+  await assertFails(u('anggota', 'aset_gereja/A1').delete());
+  await assertFails(u('anggota', 'aset_gereja/A9').set({ gerejaId: 'C1', nama: 'X' }));
+});
+await t('admin gereja lain TIDAK bisa mengubah aset', () => assertFails(u('admin2', 'aset_gereja/A1').update({ nama: 'X' })));
+await t('aset tidak bisa dipindah ke gereja lain', () => assertFails(u('admin1', 'aset_gereja/A1').update({ gerejaId: 'C2' })));
+await t('[aplikasi] admin gereja ini kelola aset', async () => {
+  await assertSucceeds(u('admin1', 'aset_gereja/A2').set({ gerejaId: 'C1', nama: 'Meja' }));
+  await assertSucceeds(u('admin1', 'aset_gereja/A2').update({ nama: 'Meja Besar' }));
+  await assertSucceeds(u('admin1', 'aset_gereja/A2').delete());
+});
+await t('[aplikasi] semua tetap bisa melihat aset dan jemaat', async () => {
+  await assertSucceeds(as('anggota').collection('aset_gereja').where('gerejaId', '==', 'C1').get());
+  await assertSucceeds(as('anggota').collection('churches/C1/jemaat').get());
+});
+
+// --- Celah 3: lagu, kamus, doa, chat daerah, pending_notifications
+await t('jemaat TIDAK bisa mengubah/menghapus lagu', async () => {
+  await assertFails(u('anggota', 'songs/S1').update({ judul: 'X' }));
+  await assertFails(u('anggota', 'songs/S1').delete());
+  await assertFails(u('anggota', 'songs/S9').set({ judul: 'X' }));
+});
+await t('[aplikasi] admin kelola Buku Nyanyian; semua bisa membaca', async () => {
+  await assertSucceeds(u('admin1', 'songs/S2').set({ judul: 'Baru' }));
+  await assertSucceeds(u('admin1', 'songs/S2').delete());
+  await assertSucceeds(as('anggota').collection('songs').get());
+});
+await t('[aplikasi] Kamus AI: menyumbang kata baru', () => assertSucceeds(u('anggota', 'kamus_global/damai').set({ kata_asli: 'damai', arti: 'tenteram', dicari_pada: firebase.firestore.FieldValue.serverTimestamp() })));
+await t('kamus: menimpa/menghapus arti kata ditolak', async () => {
+  await assertFails(u('anggota', 'kamus_global/kasih').set({ kata_asli: 'kasih', arti: 'palsu', dicari_pada: new Date() }));
+  await assertFails(u('anggota', 'kamus_global/kasih').delete());
+  await assertFails(u('admin1', 'kamus_global/kasih').delete());
+});
+await t('[aplikasi] superadmin koreksi kamus', () => assertSucceeds(u('boss', 'kamus_global/kasih').update({ arti: 'kasih sayang' })));
+await t('[aplikasi] buat pokok doa atas nama sendiri', () => assertSucceeds(u('gembala', 'prayers/P2').set({ id: 'P2', uid: 'gembala', nama: 'G', isiDoa: 'Doa', tanggal: new Date(), churchId: 'C1', isPrivat: false, daftarAmin: [] })));
+await t('pokok doa atas nama orang lain ditolak', () => assertFails(u('gembala', 'prayers/P3').set({ uid: 'anggota', churchId: 'C1', isiDoa: 'X', daftarAmin: [] })));
+await t('[aplikasi] semua boleh memberi Amin', () => assertSucceeds(u('gembala', 'prayers/P1').update({ daftarAmin: firebase.firestore.FieldValue.arrayUnion('Gembala') })));
+await t('Amin tidak boleh menghapus Amin orang lain', () => assertFails(u('gembala', 'prayers/P1').update({ daftarAmin: [] })));
+await t('orang lain TIDAK bisa mengubah isi doa', () => assertFails(u('gembala', 'prayers/P1').update({ isiDoa: 'Diubah' })));
+await t('[aplikasi] pemilik ubah isi doa', () => assertSucceeds(u('anggota', 'prayers/P1').update({ isiDoa: 'Doa baru', isPrivat: true })));
+await t('orang lain TIDAK bisa menghapus doa', () => assertFails(u('gembala', 'prayers/P1').delete()));
+await t('admin gereja lain TIDAK bisa menghapus doa', () => assertFails(u('admin2', 'prayers/P1').delete()));
+await t('[aplikasi] admin gereja ini hapus doa', () => assertSucceeds(u('admin1', 'prayers/P1').delete()));
+await t('chat daerah: jemaat TIDAK bisa menulis', () => assertFails(u('anggotaLain', 'chats_daerah/Belitang').set({ x: 1 })));
+await t('chat daerah: admin daerah itu boleh', () => assertSucceeds(u('bpd', 'chats_daerah/Belitang/pesan/m1').set({ x: 1 })));
+await t('pending_notifications tertutup', async () => {
+  await assertFails(u('anggota', 'pending_notifications/n1').set({ x: 1 }));
+  await assertFails(as('anggota').collection('pending_notifications').get());
+});
+await t('akun diblokir TIDAK bisa menulis lagu/jemaat', async () => {
+  await assertFails(u('blokir', 'songs/S3').set({ judul: 'X' }));
+  await assertFails(u('blokir', 'churches/C1/jemaat/J1').update({ namaLengkap: 'X' }));
+});
+await t('[lama] subkoleksi gereja lain tetap seperti sebelumnya', () => assertSucceeds(u('anggota', 'churches/C1/perpuluhan/p1').set({ a: 1 })));
+
 console.log(`\n${pass} lulus, ${fail} gagal`);
 await env.cleanup();
 process.exit(fail ? 1 : 0);

@@ -10,8 +10,70 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'superadmin'
       );
     }
+    // [KEAMANAN] Tidak dipakai aplikasi; ditutup untuk aplikasi (server/Admin SDK tidak terpengaruh).
+    // ===================== [KEAMANAN] fungsi bantu =====================
+    function kAkun() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function kAktif() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && kAkun().get('isBlocked', false) != true;
+    }
+    function kAktifSuper() {
+      return kAktif() && kAkun().get('role', '') == 'superadmin';
+    }
+    // Sama dengan permitsChurchWrite di aplikasi (tanpa kategori).
+    function kAdminGereja(churchId) {
+      return kAktif() && churchId is string && churchId != '' && (kAkun().get('role', '') == 'superadmin'
+        || (kAkun().get('role', '') == 'admin' && kAkun().get('churchId', '') == churchId));
+    }
+    function kUbah() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+    // Admin (bukan superadmin) mengubah akun di gerejanya sendiri, seperti Kelola Anggota.
+    function kUbahOlehAdmin(userId) {
+      return kAktif() && kAkun().get('role', '') == 'admin'
+        && kAkun().get('churchId', '') != ''
+        && resource.data.get('churchId', '') == kAkun().get('churchId', '')
+        && resource.data.get('role', 'user') != 'superadmin'
+        && kUbah().hasOnly(['role', 'isPengurus', 'kelompok', 'daerah'])
+        && (!kUbah().hasAny(['role', 'daerah'])
+          || (userId != request.auth.uid
+            && resource.data.get('role', 'user') in ['user', 'gembala']
+            && request.resource.data.get('role', 'user') in ['user', 'admin', 'gembala']));
+    }
+    // Akun sendiri: nama/foto; gereja pertama saat mendaftar; tautan ke data jemaat yang
+    // ditautkan pada transaksi yang sama (data jemaat.uid = akun ini).
+    function kUbahDiriSendiri(userId) {
+      return isSignedIn() && request.auth.uid == userId
+        && !kUbah().hasAny(['role', 'adminDaerahArea', 'isBlocked', 'isPastor', 'pastorId', 'isPengurus', 'daerah', 'uid'])
+        && (!kUbah().hasAny(['churchId', 'churchName'])
+          || (resource.data.get('churchId', '') == ''
+            && resource.data.get('jemaatId', '') == ''
+            && resource.data.get('role', 'user') == 'user'
+            && request.resource.data.churchId is string
+            && exists(/databases/$(database)/documents/churches/$(request.resource.data.churchId))))
+        && (!kUbah().hasAny(['jemaatId'])
+          || (request.resource.data.jemaatId is string
+            && request.resource.data.jemaatId != ''
+            && resource.data.get('churchId', '') != ''
+            && !kUbah().hasAny(['churchId'])
+            && getAfter(/databases/$(database)/documents/churches/$(resource.data.churchId)/jemaat/$(request.resource.data.jemaatId)).data.get('uid', '') == request.auth.uid));
+    }
+    // Jemaat menautkan akunnya sendiri: hanya field uid, dari kosong ke dirinya, bersamaan
+    // dengan users/{uid}.jemaatId = data ini di gereja yang sama.
+    function kTautDiriSendiri(churchId, jemaatId) {
+      return kAktif()
+        && kUbah().hasOnly(['uid'])
+        && resource.data.get('uid', '') == ''
+        && request.resource.data.uid == request.auth.uid
+        && kAkun().get('churchId', '') == churchId
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('jemaatId', '') == jemaatId;
+    }
+
     match /pending_notifications/{docId} {
-      allow read, write: if isSignedIn();
+      allow read, write: if false;
     }
     match /users/{userId} {
       allow read: if isSignedIn();
@@ -20,60 +82,94 @@ service cloud.firestore {
         && ((request.resource.data.get('isPastor', false) == false
               && request.resource.data.get('pastorId', '') == '')
           || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'superadmin')
-        && (isPrivilegedUser() ||
+        // [KEAMANAN] Hanya superadmin yang boleh membuat akun dengan jabatan; selain itu akun sendiri sebagai jemaat biasa.
+        && (kAktifSuper() ||
         (request.auth.uid == userId && request.resource.data.get('role', 'user') == 'user'
           && request.resource.data.get('adminDaerahArea', '') == ''
           && request.resource.data.get('isBlocked', false) == false
+          && request.resource.data.get('isPengurus', false) == false
           && request.resource.data.get('isPastor', false) == false
           && request.resource.data.get('pastorId', '') == ''));
-      allow update: if isSignedIn()
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPastor', 'pastorId'])
-          || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'superadmin')
-        && (isPrivilegedUser() ||
-        (request.auth.uid == userId && !request.resource.data.diff(resource.data)
-          .affectedKeys().hasAny(['role', 'adminDaerahArea', 'isBlocked', 'isPastor', 'pastorId'])));
-      allow delete: if isSignedIn() && (request.auth.uid == userId || isPrivilegedUser());
+      // [KEAMANAN] Superadmin: semua. Admin: hanya akun di gerejanya sendiri, tidak bisa
+      // mengangkat siapa pun (termasuk diri sendiri) menjadi superadmin, tidak bisa
+      // mengubah jabatan daerah/blokir/gereja. Akun sendiri: hanya nama/foto, tautan jemaat
+      // yang sah, dan gereja pertama saat mendaftar.
+      allow update: if kAktifSuper() || kUbahOlehAdmin(userId) || kUbahDiriSendiri(userId);
+      allow delete: if isSignedIn() && (request.auth.uid == userId || kAktifSuper());
       match /notes/{noteId} {
         allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
     }
+    // [KEAMANAN] Pokok doa: tulis atas nama sendiri di gereja sendiri; ubah isi hanya pemilik;
+    // semua boleh menambah "Amin"; hapus oleh pemilik, admin gereja itu, atau superadmin.
     match /prayers/{prayerId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow create: if kAktif()
+        && request.resource.data.uid == request.auth.uid
+        && (kAkun().get('role', '') == 'superadmin'
+          || request.resource.data.get('churchId', '') == kAkun().get('churchId', ''));
+      allow update: if kAktif() && (
+        (resource.data.get('uid', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isiDoa', 'isPrivat']))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['daftarAmin'])
+          && request.resource.data.daftarAmin is list
+          && request.resource.data.daftarAmin.hasAll(resource.data.get('daftarAmin', []))
+          && request.resource.data.daftarAmin.size() <= resource.data.get('daftarAmin', []).size() + 1));
+      allow delete: if kAktif() && (resource.data.get('uid', '') == request.auth.uid
+        || kAkun().get('role', '') == 'superadmin'
+        || (kAkun().get('role', '') == 'admin' && resource.data.get('churchId', '') == kAkun().get('churchId', '')));
     }
+    // [KEAMANAN] Buku Nyanyian: hanya admin dan superadmin (sama dengan aplikasi).
     match /songs/{songId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow write: if kAktif() && kAkun().get('role', '') in ['admin', 'superadmin'];
     }
+    // [KEAMANAN] Kamus: siapa pun boleh menyumbang kata BARU; mengubah/menghapus hanya superadmin.
     match /kamus_global/{wordId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow create: if kAktif()
+        && request.resource.data.keys().hasOnly(['kata_asli', 'arti', 'dicari_pada'])
+        && request.resource.data.arti is string && request.resource.data.arti.size() <= 20000;
+      allow update, delete: if kAktifSuper();
     }
+    // [KEAMANAN] Chat daerah: baca tetap; tulis hanya superadmin/admin daerah itu.
     match /chats_daerah/{daerahId} {
-      allow read, write: if isSignedIn();
+      allow read: if isSignedIn();
+      allow write: if pdSuper() || pdOwn(daerahId);
       match /{allPaths=**} {
-        allow read, write: if isSignedIn();
+        allow read: if isSignedIn();
+        allow write: if pdSuper() || pdOwn(daerahId);
       }
     }
+    // [KEAMANAN] Aset: hanya admin gereja pemilik aset (gerejaId) dan superadmin.
     match /aset_gereja/{docId} {
       allow read: if isSignedIn();
-      allow write: if isPrivilegedUser();
+      allow create: if kAdminGereja(request.resource.data.get('gerejaId', ''));
+      allow update: if kAdminGereja(resource.data.get('gerejaId', ''))
+        && request.resource.data.get('gerejaId', '') == resource.data.get('gerejaId', '');
+      allow delete: if kAdminGereja(resource.data.get('gerejaId', ''));
     }
     match /churches/{churchId} {
       allow read, write: if isSignedIn();
-      // [SURAT] Sama seperti sebelumnya (semua subkoleksi gereja terbuka untuk
-      // pengguna yang login), KECUALI buku surat: itu hanya lewat aturan surat di bawah.
+      // [SURAT][KEAMANAN] Sama seperti sebelumnya (subkoleksi gereja terbuka untuk pengguna
+      // yang login), KECUALI buku surat, data jemaat, dan aset: itu lewat aturan khusus di bawah.
       match /{sub}/{rest=**} {
-        allow read, write: if isSignedIn() && !(sub in ['surat_keluar', 'surat_masuk', 'surat_nomor']);
+        allow read, write: if isSignedIn() && !(sub in ['surat_keluar', 'surat_masuk', 'surat_nomor', 'jemaat', 'aset']);
       }
       match /aset/{asetId} {
         allow read: if isSignedIn();
-        allow write: if isPrivilegedUser();
+        allow write: if kAdminGereja(churchId);
       }
       match /chats/{chatId} {
         allow read, write: if isSignedIn();
         allow delete: if isPrivilegedUser();
       }
+      // [KEAMANAN] Data jemaat: hanya admin gereja ini dan superadmin. Jemaat sendiri hanya
+      // boleh menautkan akunnya ke datanya (field uid) bersamaan dengan akunnya.
       match /jemaat/{jemaatId} {
         allow read: if isSignedIn();
-        allow write: if isPrivilegedUser();
+        allow create, delete: if kAdminGereja(churchId);
+        allow update: if kAdminGereja(churchId) || kTautDiriSendiri(churchId, jemaatId);
       }
 
       // [SURAT] Buku surat jemaat: hanya admin gereja ini dan superadmin.

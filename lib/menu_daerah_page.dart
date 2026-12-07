@@ -9,6 +9,8 @@ import 'data_gereja_daerah_page.dart';
 import 'dashboard_daerah_page.dart';
 import 'keuangan_daerah_page.dart';
 import 'info_surat_daerah_page.dart';
+import 'surat_nomor.dart';
+import 'surat_page.dart';
 
 class MenuDaerahPage extends StatelessWidget {
   final String namaDaerah;
@@ -170,6 +172,18 @@ class MenuDaerahPage extends StatelessWidget {
                           InfoSuratDaerahPage(namaDaerah: namaDaerah),
                         ),
                       ),
+                      // Surat masuk/keluar daerah: hanya admin daerah ini dan superadmin.
+                      if (UserManager().canEditRegion(namaDaerah))
+                        _menu(
+                          context,
+                          Icons.mail_outline,
+                          'Surat Masuk & Keluar',
+                          Colors.indigo,
+                          () => _open(
+                            context,
+                            SuratPage(scope: SuratScope.daerah(namaDaerah)),
+                          ),
+                        ),
                       _menu(
                         context,
                         Icons.settings_outlined,

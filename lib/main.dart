@@ -50,6 +50,8 @@ import 'aset_gereja_page.dart'; // Sesuaikan lokasi/path file kamu
 // 👇 IMPORT HALAMAN DAERAH 👇
 import 'list_daerah_page.dart'; 
 import 'menu_daerah_page.dart'; 
+import 'surat_nomor.dart';
+import 'surat_page.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -1340,6 +1342,22 @@ _buildDrawerItem(Icons.inventory_2, "Aset Gereja", () {
     ),
   );
 }),
+                  // Surat masuk/keluar: hanya admin gereja ini dan superadmin.
+                  if (bolehKelolaSurat(UserManager(), SuratScope.jemaat(UserManager().getChurchIdForCurrentView() ?? '', '')))
+                    _buildDrawerItem(Icons.mail_outline, "Surat", () {
+                      final u = UserManager();
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => SuratPage(
+                            scope: SuratScope.jemaat(
+                              u.getChurchIdForCurrentView() ?? '',
+                              u.activeChurchName ?? u.originalChurchName ?? 'Gereja',
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
                   _buildDrawerItem(Icons.volunteer_activism, "Pokok Doa", () {
                     Navigator.push(context, MaterialPageRoute(builder: (context) => const DoaPage()));
                   }),

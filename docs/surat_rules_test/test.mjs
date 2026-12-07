@@ -95,6 +95,21 @@ await t('ubah urut/tanggal ditolak', () => assertFails(doc('admin1').update({ ur
 await t('hapus surat ditolak (juga superadmin)', async () => { await assertFails(doc('admin1').delete()); await assertFails(doc('boss').delete()); });
 await t('batalkan boleh', () => assertSucceeds(doc('admin1').update({ status: 'batal', alasanBatal: 'ditunda', dibatalkanOleh: 'admin1', dibatalkanPada: FV.serverTimestamp() })));
 await t('surat BATAL terkunci', () => assertFails(doc('admin1').update({ status: 'terbit' })));
+const scan = (n = 1) => Array.from({ length: n }, (_, i) => ({ url: 'https://x/' + i, path: 'surat/jemaat/C1/surat_keluar/x/' + i + '.jpg', nama: i + '.jpg', tipe: 'image/jpeg', ukuran: 10 }));
+await t('[scan] surat BATAL tidak bisa diberi scan', () => assertFails(doc('admin1').update({ lampiran: scan(), diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() })));
+await t('[scan] admin tambah scan surat keluar', async () => {
+  const k = await ambil(as('admin1'), C1);
+  await assertSucceeds(as('admin1').doc(`${C1}/surat_keluar/${k}`).update({ lampiran: scan(2), diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }));
+  await assertFails(as('jemaat').doc(`${C1}/surat_keluar/${k}`).update({ lampiran: scan(1) }));
+  await assertFails(as('admin1').doc(`${C1}/surat_keluar/${k}`).update({ lampiran: scan(21) }));
+  await assertFails(as('admin1').doc(`${C1}/surat_keluar/${k}`).update({ lampiran: 'bukan daftar' }));
+});
+await t('[scan] admin tambah scan surat masuk; nomor agenda tetap terkunci', async () => {
+  const m = await masuk(as('admin1'), C1);
+  await assertSucceeds(as('admin1').doc(`${C1}/surat_masuk/${m}`).update({ lampiran: scan(3), diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }));
+  await assertFails(as('admin1').doc(`${C1}/surat_masuk/${m}`).update({ lampiran: scan(1), agenda: 99 }));
+  await assertFails(as('admin2').doc(`${C1}/surat_masuk/${m}`).update({ lampiran: scan(1) }));
+});
 await t('pengaturan: admin boleh', () => assertSucceeds(as('admin1').doc(`${C1}/surat_nomor/pengaturan`).set({ badan: 'BPJ', lembaga: 'GKII', urutPerKode: true, diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }, { merge: true })));
 await t('pengaturan: jemaat ditolak', () => assertFails(as('jemaat').doc(`${C1}/surat_nomor/pengaturan`).set({ kodeUnit: 'X' })));
 await t('surat masuk: tandai selesai boleh, ubah pengirim ditolak', async () => {

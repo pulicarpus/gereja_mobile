@@ -372,16 +372,24 @@ service cloud.firestore {
         && getAfter(counterPath).data.get('masuk', 0) == request.resource.data.agenda;
     }
     // Nomor, urut, tahun, tanggal, pembuat tidak pernah berubah; surat BATAL terkunci.
+    // [SCAN] 'lampiran' (scan surat) boleh ditambah/dihapus selama surat belum BATAL.
     function suratKeluarUbahOk() {
       return resource.data.status != 'batal'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['perihal', 'tujuan', 'keterangan', 'diubahOleh', 'diubahPada',
+          ['perihal', 'tujuan', 'keterangan', 'diubahOleh', 'diubahPada', 'lampiran',
            'status', 'alasanBatal', 'dibatalkanOleh', 'dibatalkanPada'])
-        && request.resource.data.status in ['terbit', 'batal'];
+        && request.resource.data.status in ['terbit', 'batal']
+        && suratLampiranOk();
     }
     function suratMasukUbahOk() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'diubahOleh', 'diubahPada'])
-        && request.resource.data.status in ['baru', 'selesai'];
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'diubahOleh', 'diubahPada', 'lampiran'])
+        && request.resource.data.status in ['baru', 'selesai']
+        && suratLampiranOk();
+    }
+    // Scan surat: daftar berkas di Storage, paling banyak 20.
+    function suratLampiranOk() {
+      return !('lampiran' in request.resource.data)
+        || (request.resource.data.lampiran is list && request.resource.data.lampiran.size() <= 20);
     }
 
     // Buku surat daerah: hanya admin daerah itu dan superadmin.

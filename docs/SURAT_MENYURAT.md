@@ -49,13 +49,37 @@ Riset sebelumnya (contoh nomor di web): BPP `120/BPP-GKII/V/2010`, BPW Kaltim
   tanggal surat/diterima, status Baru/Selesai.
 - Ikon PDF: **Buku Agenda Surat Keluar/Masuk** per tahun (dibagikan lewat Share).
 
+## Scan surat
+- Form Surat Masuk dan Ambil Nomor Surat Keluar punya bagian **Scan surat (opsional)**:
+  - Android: **Pindai dengan kamera** (pemindai dokumen ML Kit yang sudah dipakai Info Surat
+    Daerah: tepi dipotong otomatis, banyak halaman, bisa dari galeri) dan **Pilih foto/PDF**.
+  - Windows/PC: **Pilih scan (foto/PDF)** dari komputer (tidak ada kamera pemindai).
+- Scan diunggah setelah surat tersimpan. Jika internet putus, surat dan nomornya tetap
+  tersimpan; halaman yang sudah terunggah tetap tercatat, sisanya ditambah lagi lewat
+  **Tambah scan** di detail surat.
+- Detail surat menampilkan gambar kecil; ketuk untuk melihat layar penuh (bisa diperbesar,
+  geser antarhalaman). PDF dibuka di aplikasi PDF. Satu halaman bisa dihapus (nomor dan data
+  surat tetap). Surat BATAL tidak bisa diberi scan baru.
+- Paling banyak 20 halaman/berkas per surat, 20 MB per berkas, hanya JPEG/PNG/WebP/PDF
+  (isi berkas diperiksa, bukan hanya nama).
+- Lokasi: Firebase Storage `surat/{jemaat|daerah}/{id gereja atau nama daerah}/{surat_keluar|surat_masuk}/{id surat}/`.
+
+### Aturan Storage
+[`docs/storage_rules_surat.rules`](storage_rules_surat.rules): hanya admin gereja itu / admin
+daerah itu / superadmin yang bisa melihat, mengunggah, dan menghapus scan; berkas yang sudah ada
+tidak bisa ditimpa; hanya foto/PDF ≤ 20 MB. Diuji di Storage Emulator
+(`npm run test:storage` di `docs/surat_rules_test/`): 19/19 lulus.
+Aturan Storage bersifat OR: jika rules Storage produksi punya aturan umum
+`match /{allPaths=**}` untuk semua pengguna login, folder `surat/` harus dikecualikan.
+
 ## Data
 ```
 churches/{churchId}/surat_keluar/{id}
 churches/{churchId}/surat_masuk/{id}
 churches/{churchId}/surat_nomor/{tahun}        {SKh: n, SK: n, SU: n, keluar: n, masuk: n, tahun}
 churches/{churchId}/surat_nomor/pengaturan     {badan, lembaga, urutPerKode}
-surat_keluar: ... urut, urutan (SKh/SK/SU atau keluar), kode, jenis ...
+surat_keluar: ... urut, urutan (SKh/SK/SU atau keluar), kode, jenis, lampiran[] ...
+surat_masuk:  ... agenda, ..., lampiran[{url, path, nama, tipe, ukuran}]
 surat_daerah/{nama daerah huruf kecil}/...     (struktur yang sama)
 ```
 
@@ -90,8 +114,8 @@ yang dikirim Bos (7 Des 2026) dengan dua perubahan, ditandai `[SURAT]`:
    - **Chat daerah**: tulis hanya admin daerah itu dan superadmin (aplikasi hanya membaca).
    - **`pending_notifications`**: tertutup untuk aplikasi (hanya server/Cloud Functions).
 
-Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 88/88 lulus:
-37 tes surat (termasuk penghitung per kode SKh/SK/SU) + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
+Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 91/91 lulus:
+40 tes surat (termasuk penghitung per kode SKh/SK/SU dan scan) + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
 pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Amin).
 
 ## Tes
@@ -99,12 +123,12 @@ pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Am
 nomor berbeda untuk pengambilan bersamaan, BATAL tidak dipakai ulang, ubah tidak mengubah
 nomor, pengaturan kode, urutan jemaat vs daerah terpisah, agenda surat masuk, pencarian,
 hak akses (admin gereja sendiri/admin daerah sendiri/superadmin saja), dan alur halaman.
-Sekarang 19 tes (format persis seperti pedoman, urutan per kode, satu urutan, surat masuk/keluar tidak saling menimpa penghitung). Seluruh suite: 222/222 lulus.
+Sekarang 19 tes (format persis seperti pedoman, urutan per kode, satu urutan, surat masuk/keluar tidak saling menimpa penghitung). Ditambah 9 tes scan (unggah, folder daerah, tolak berkas bukan foto/PDF, putus di tengah, batas 20, hapus, alur form + detail, PC tanpa kamera). Seluruh suite: 231/231 lulus.
 
 ## Status
 IMPLEMENTED · HOST TESTED (Flutter + Firestore Emulator) · DEVICE UNVERIFIED.
 Rules belum terpasang di produksi sampai ditempel di Firebase Console.
 
 ## Tahap berikutnya
-2. Lampiran scan surat (pemindai dokumen) + disposisi surat masuk dengan notifikasi.
+2. ~~Lampiran scan surat~~ (selesai); disposisi surat masuk dengan notifikasi.
 3. Template PDF dengan kop GKII dan data jemaat otomatis.

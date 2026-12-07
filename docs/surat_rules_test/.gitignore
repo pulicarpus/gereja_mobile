@@ -1,0 +1,3 @@
+storage.rules
+*.log
+node_modules/

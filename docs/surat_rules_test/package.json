@@ -2,7 +2,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-gkii \"node test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-gkii \"node test.mjs\"",
+    "test:storage": "cp ../storage_rules_surat.rules storage.rules && firebase emulators:exec --config firebase.storage.json --only firestore,storage --project demo-gkii \"node storage_test.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^3",

@@ -12,6 +12,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import 'surat_lampiran.dart';
 import 'surat_nomor.dart';
 import 'user_manager.dart';
 
@@ -30,7 +31,8 @@ class SuratPage extends StatefulWidget {
   final SuratScope scope;
   final FirebaseFirestore? db;
   final DateTime Function() now;
-  const SuratPage({super.key, required this.scope, this.db, this.now = DateTime.now});
+  final SuratLampiranIo? lampiranIo;
+  const SuratPage({super.key, required this.scope, this.db, this.now = DateTime.now, this.lampiranIo});
 
   @override
   State<SuratPage> createState() => _SuratPageState();
@@ -39,6 +41,7 @@ class SuratPage extends StatefulWidget {
 class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMixin {
   late final SuratRepository repo = SuratRepository(widget.db ?? FirebaseFirestore.instance, widget.scope);
   late final TabController tabs = TabController(length: 2, vsync: this)..addListener(() => setState(() {}));
+  late final SuratLampiranIo io = widget.lampiranIo ?? SuratLampiranIo.perangkat;
   late int tahun = widget.now().year;
   String query = '';
   final _search = TextEditingController();
@@ -219,7 +222,7 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
     if (!mounted) return;
     final r = await Navigator.push<({String id, String nomor})>(
       context,
-      MaterialPageRoute(builder: (_) => _FormKeluar(repo: repo, pengaturan: p, now: widget.now(), uid: uid, nama: nama)),
+      MaterialPageRoute(builder: (_) => _FormKeluar(repo: repo, io: io, pengaturan: p, now: widget.now(), uid: uid, nama: nama)),
     );
     if (r == null || !mounted) return;
     setState(() => tahun = int.tryParse(r.nomor.split('/').last) ?? tahun);
@@ -274,9 +277,17 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
             _baris('Kepada', '${d['tujuan'] ?? ''}'),
             if ((d['keterangan'] as String?)?.isNotEmpty == true) _baris('Keterangan', '${d['keterangan']}'),
             _baris('Dibuat oleh', '${d['namaPembuat'] ?? ''}'),
+            const SizedBox(height: 8),
+            GaleriLampiran(items: LampiranSurat.dari(d['lampiran']), onBuka: (i) => Navigator.pop(c, 'lihat:$i')),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               OutlinedButton.icon(onPressed: () => Navigator.pop(c, 'salin'), icon: const Icon(Icons.copy), label: const Text('Salin nomor')),
+              if (!batal)
+                OutlinedButton.icon(
+                    key: const Key('suratTambahScan'),
+                    onPressed: () => Navigator.pop(c, 'scan'),
+                    icon: const Icon(Icons.document_scanner),
+                    label: const Text('Tambah scan')),
               if (!batal)
                 OutlinedButton.icon(
                     key: const Key('suratUbah'), onPressed: () => Navigator.pop(c, 'ubah'), icon: const Icon(Icons.edit), label: const Text('Ubah')),
@@ -293,7 +304,8 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
         ),
       ),
     );
-    if (!mounted) return;
+    if (!mounted || aksi == null) return;
+    if (await _aksiLampiran(aksi, 'surat_keluar', id, d, '${d['nomor']}', bolehHapus: !batal)) return;
     if (aksi == 'salin') {
       await Clipboard.setData(ClipboardData(text: '${d['nomor']}'));
       _snack('Nomor disalin');
@@ -304,7 +316,7 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
       await _jalan(() => repo.batalkan(id, alasan, uid), 'Surat ditandai BATAL');
     } else if (aksi == 'ubah') {
       await Navigator.push(context,
-          MaterialPageRoute(builder: (_) => _FormKeluar(repo: repo, pengaturan: null, now: widget.now(), uid: uid, nama: nama, ubahId: id, awal: d)));
+          MaterialPageRoute(builder: (_) => _FormKeluar(repo: repo, io: io, pengaturan: null, now: widget.now(), uid: uid, nama: nama, ubahId: id, awal: d)));
     }
   }
 
@@ -350,15 +362,16 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
   // ---- surat masuk ----------------------------------------------------------
 
   Future<void> _catatMasuk() async {
-    final r = await Navigator.push<int>(context, MaterialPageRoute(builder: (_) => _FormMasuk(repo: repo, now: widget.now(), uid: uid, nama: nama)));
+    final r = await Navigator.push<int>(context, MaterialPageRoute(builder: (_) => _FormMasuk(repo: repo, io: io, now: widget.now(), uid: uid, nama: nama)));
     if (r != null && mounted) _snack('Surat masuk dicatat dengan nomor agenda $r');
   }
 
   Future<void> _detailMasuk(String id, Map<String, dynamic> d) async {
     final selesai = d['status'] == 'selesai';
-    final ganti = await showModalBottomSheet<bool>(
+    final aksi = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (c) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -371,10 +384,19 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
             _baris('Diterima', _tgl(d['diterima'])),
             _baris('Perihal', '${d['perihal']}'),
             if ((d['keterangan'] as String?)?.isNotEmpty == true) _baris('Keterangan', '${d['keterangan']}'),
+            const SizedBox(height: 8),
+            GaleriLampiran(items: LampiranSurat.dari(d['lampiran']), onBuka: (i) => Navigator.pop(c, 'lihat:$i')),
             const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('suratTambahScan'),
+              onPressed: () => Navigator.pop(c, 'scan'),
+              icon: const Icon(Icons.document_scanner),
+              label: const Text('Tambah scan'),
+            ),
+            const SizedBox(height: 8),
             FilledButton.icon(
               key: const Key('masukStatus'),
-              onPressed: () => Navigator.pop(c, true),
+              onPressed: () => Navigator.pop(c, 'status'),
               icon: Icon(selesai ? Icons.undo : Icons.check),
               label: Text(selesai ? 'Tandai belum selesai' : 'Tandai sudah ditindaklanjuti'),
             ),
@@ -382,7 +404,73 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
         ),
       ),
     );
-    if (ganti == true && mounted) await _jalan(() => repo.tandaiMasuk(id, !selesai, uid), selesai ? 'Ditandai belum selesai' : 'Ditandai selesai');
+    if (!mounted || aksi == null) return;
+    if (await _aksiLampiran(aksi, 'surat_masuk', id, d, 'Agenda ${d['agenda']}', bolehHapus: true)) return;
+    if (aksi == 'status') await _jalan(() => repo.tandaiMasuk(id, !selesai, uid), selesai ? 'Ditandai belum selesai' : 'Ditandai selesai');
+  }
+
+  /// "scan" and "lihat:<i>" from a detail sheet. Returns true when handled.
+  Future<bool> _aksiLampiran(String aksi, String koleksi, String id, Map<String, dynamic> d, String judul, {required bool bolehHapus}) async {
+    if (aksi == 'scan') {
+      final pilih = await _pilihSumberScan();
+      if (pilih == null) return true;
+      List<File> files;
+      try {
+        files = await pilih();
+      } catch (e) {
+        _snack('Scan belum berhasil: $e');
+        return true;
+      }
+      if (files.isEmpty || !mounted) return true;
+      _snack('Mengunggah ${files.length} halaman/berkas…');
+      try {
+        final n = await repo.tambahLampiran(koleksi, id, files, uid, io);
+        _snack('$n scan ditambahkan');
+      } catch (e) {
+        _snack('Scan belum terunggah semua (perlu internet): $e');
+      }
+      return true;
+    }
+    if (aksi.startsWith('lihat:')) {
+      final items = LampiranSurat.dari(d['lampiran']);
+      final i = int.tryParse(aksi.substring(6)) ?? 0;
+      if (items.isEmpty) return true;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LihatLampiranPage(
+            items: items,
+            awal: i.clamp(0, items.length - 1),
+            judul: judul,
+            io: io,
+            onHapus: bolehHapus ? (l) => repo.hapusLampiran(koleksi, id, l, uid, io) : null,
+          ),
+        ),
+      );
+      return true;
+    }
+    return false;
+  }
+
+  Future<Future<List<File>> Function()?> _pilihSumberScan() async {
+    if (!io.bisaPindai) return io.pilih;
+    return showModalBottomSheet<Future<List<File>> Function()>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              key: const Key('sumberPindai'),
+              leading: const Icon(Icons.document_scanner),
+              title: const Text('Pindai dengan kamera'),
+              onTap: () => Navigator.pop(c, io.pindai)),
+          ListTile(
+              key: const Key('sumberPilih'),
+              leading: const Icon(Icons.attach_file),
+              title: const Text('Pilih foto/PDF'),
+              onTap: () => Navigator.pop(c, io.pilih)),
+        ]),
+      ),
+    );
   }
 
   // ---- pengaturan & ekspor --------------------------------------------------
@@ -509,12 +597,13 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
 
 class _FormKeluar extends StatefulWidget {
   final SuratRepository repo;
+  final SuratLampiranIo io;
   final SuratPengaturan? pengaturan;
   final DateTime now;
   final String uid, nama;
   final String? ubahId;
   final Map<String, dynamic>? awal;
-  const _FormKeluar({required this.repo, required this.pengaturan, required this.now, required this.uid, required this.nama, this.ubahId, this.awal});
+  const _FormKeluar({required this.repo, required this.io, required this.pengaturan, required this.now, required this.uid, required this.nama, this.ubahId, this.awal});
   @override
   State<_FormKeluar> createState() => _FormKeluarState();
 }
@@ -522,6 +611,7 @@ class _FormKeluar extends StatefulWidget {
 class _FormKeluarState extends State<_FormKeluar> {
   late DateTime tanggal = widget.now;
   String jenis = 'UMUM';
+  List<File> scan = [];
   late final perihal = TextEditingController(text: widget.awal?['perihal'] as String? ?? '');
   late final tujuan = TextEditingController(text: widget.awal?['tujuan'] as String? ?? '');
   late final keterangan = TextEditingController(text: widget.awal?['keterangan'] as String? ?? '');
@@ -548,6 +638,8 @@ class _FormKeluarState extends State<_FormKeluar> {
             keterangan: keterangan.text,
             uid: widget.uid,
             namaPembuat: widget.nama);
+        if (!mounted) return;
+        await _unggahScan(context, widget.repo, widget.io, 'surat_keluar', r.id, scan, widget.uid);
         if (mounted) Navigator.pop(context, r);
       }
     } catch (e) {
@@ -588,6 +680,7 @@ class _FormKeluarState extends State<_FormKeluar> {
         TextField(key: const Key('perihalField'), controller: perihal, decoration: const InputDecoration(labelText: 'Perihal *')),
         TextField(key: const Key('tujuanField'), controller: tujuan, decoration: const InputDecoration(labelText: 'Kepada / tujuan')),
         TextField(controller: keterangan, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Keterangan (opsional)')),
+        if (!ubah) PilihScanSurat(io: widget.io, berkas: scan, onChanged: (f) => setState(() => scan = f)),
         if (p != null) ...[
           const SizedBox(height: 16),
           Container(
@@ -615,9 +708,10 @@ class _FormKeluarState extends State<_FormKeluar> {
 
 class _FormMasuk extends StatefulWidget {
   final SuratRepository repo;
+  final SuratLampiranIo io;
   final DateTime now;
   final String uid, nama;
-  const _FormMasuk({required this.repo, required this.now, required this.uid, required this.nama});
+  const _FormMasuk({required this.repo, required this.io, required this.now, required this.uid, required this.nama});
   @override
   State<_FormMasuk> createState() => _FormMasukState();
 }
@@ -625,6 +719,7 @@ class _FormMasuk extends StatefulWidget {
 class _FormMasukState extends State<_FormMasuk> {
   late DateTime diterima = widget.now;
   DateTime? tanggalSurat;
+  List<File> scan = [];
   final nomor = TextEditingController(), pengirim = TextEditingController(), perihal = TextEditingController(), ket = TextEditingController();
   bool busy = false;
 
@@ -647,6 +742,8 @@ class _FormMasukState extends State<_FormMasuk> {
           keterangan: ket.text,
           uid: widget.uid,
           namaPembuat: widget.nama);
+      if (!mounted) return;
+      await _unggahScan(context, widget.repo, widget.io, 'surat_masuk', r.id, scan, widget.uid);
       if (mounted) Navigator.pop(context, r.agenda);
     } catch (e) {
       if (!mounted) return;
@@ -683,15 +780,30 @@ class _FormMasukState extends State<_FormMasuk> {
           },
         ),
         TextField(controller: ket, maxLines: 3, minLines: 1, decoration: const InputDecoration(labelText: 'Keterangan / tindak lanjut (opsional)')),
+        PilihScanSurat(io: widget.io, berkas: scan, onChanged: (f) => setState(() => scan = f)),
         const SizedBox(height: 20),
         FilledButton.icon(
           key: const Key('simpanMasuk'),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), backgroundColor: Colors.indigo.shade900),
           onPressed: busy ? null : _simpan,
-          icon: const Icon(Icons.check),
-          label: const Text('Simpan'),
+          icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check),
+          label: Text(busy && scan.isNotEmpty ? 'Menyimpan & mengunggah scan…' : 'Simpan'),
         ),
       ]),
     );
+  }
+}
+
+/// After the letter is saved: upload its scans. A failed upload never loses
+/// the letter or its number; the admin can add the scan later from the detail.
+Future<void> _unggahScan(BuildContext context, SuratRepository repo, SuratLampiranIo io, String koleksi, String id, List<File> scan, String uid) async {
+  if (scan.isEmpty) return;
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await repo.tambahLampiran(koleksi, id, scan, uid, io);
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text('Surat sudah tersimpan, tetapi scan belum terunggah semua: $e\nTambahkan lagi lewat "Tambah scan" di detail surat.')));
   }
 }

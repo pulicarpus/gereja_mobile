@@ -1,0 +1,46 @@
+rules_version = '2';
+// [SCAN SURAT] Aturan Firebase Storage untuk scan Surat Masuk & Surat Keluar.
+// Tempelkan blok "match /surat/..." beserta fungsi-fungsinya ke dalam
+// `match /b/{bucket}/o { ... }` di rules Storage yang sudah ada.
+// PENTING: aturan Storage bersifat OR. Jika rules Storage yang ada punya
+// `match /{allPaths=**} { allow read, write: if request.auth != null; }`,
+// folder surat/ tetap terbuka untuk semua pengguna login; ganti dulu aturan
+// itu menjadi `match /{folder}/{rest=**}` dengan `folder != 'surat'`.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function suratAkun() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function suratAktif() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && suratAkun().get('isBlocked', false) != true;
+    }
+    function suratAdminJemaat(churchId) {
+      return suratAktif() && (suratAkun().get('role', '') == 'superadmin'
+        || (suratAkun().get('role', '') == 'admin' && suratAkun().get('churchId', '') == churchId));
+    }
+    // {key} = nama daerah huruf kecil, spasi dirapikan, "/" diganti "_" (sama dengan aplikasi).
+    function suratAdminDaerah(key) {
+      return suratAktif() && (suratAkun().get('role', '') == 'superadmin'
+        || (suratAkun().get('adminDaerahArea', '') is string
+          && suratAkun().get('adminDaerahArea', '') != ''
+          && suratAkun().get('adminDaerahArea', '').lower().replace('[\\s﻿]+', ' ').trim().replace('/', '_') == key));
+    }
+    function suratBerkasOk() {
+      // Berkas baru saja: scan yang sudah ada tidak bisa ditimpa.
+      return resource == null
+        && request.resource.size > 0 && request.resource.size <= 20 * 1024 * 1024
+        && (request.resource.contentType.matches('image/(jpeg|png|webp)') || request.resource.contentType == 'application/pdf');
+    }
+
+    match /surat/jemaat/{churchId}/{koleksi}/{suratId}/{nama} {
+      allow read, delete: if koleksi in ['surat_keluar', 'surat_masuk'] && suratAdminJemaat(churchId);
+      allow create: if koleksi in ['surat_keluar', 'surat_masuk'] && suratAdminJemaat(churchId) && suratBerkasOk();
+    }
+    match /surat/daerah/{key}/{koleksi}/{suratId}/{nama} {
+      allow read, delete: if koleksi in ['surat_keluar', 'surat_masuk'] && suratAdminDaerah(key);
+      allow create: if koleksi in ['surat_keluar', 'surat_masuk'] && suratAdminDaerah(key) && suratBerkasOk();
+    }
+  }
+}

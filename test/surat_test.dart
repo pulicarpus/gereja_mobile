@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import '../lib/surat_lampiran.dart';
 import '../lib/surat_nomor.dart';
 import '../lib/surat_page.dart';
 import '../lib/user_manager.dart';
@@ -11,9 +14,30 @@ void main() {
   setUpAll(() => initializeDateFormatting('id_ID', null));
 
   late FakeFirebaseFirestore db;
+  late Directory tmp;
+  late List<String> diunggah, dihapus;
+  File berkas(String nama, List<int> isi) => File('${tmp.path}/$nama')..writeAsBytesSync(isi);
+  File jpg(String n) => berkas(n, [255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1]);
+  File pdf(String n) => berkas(n, '%PDF-1.4\n%%EOF'.codeUnits);
+  SuratLampiranIo fakeIo({List<File> Function()? pilih, int gagalKe = -1, bool bisaPindai = true}) => SuratLampiranIo(
+        bisaPindai: bisaPindai,
+        pindai: () async => [jpg('pindai1.jpg'), jpg('pindai2.jpg')],
+        pilih: () async => pilih?.call() ?? [pdf('surat.pdf')],
+        unggah: (path, f, meta) async {
+          if (diunggah.length == gagalKe) throw StateError('koneksi putus');
+          diunggah.add('$path ${meta.contentType}');
+          return 'https://storage.test/${Uri.encodeComponent(path)}';
+        },
+        hapus: (path) async => dihapus.add(path),
+        bukaPdf: (_) async {},
+      );
   const siloam = SuratScope.jemaat('C1', 'GKII Siloam');
   setUp(() {
     db = FakeFirebaseFirestore();
+    tmp = Directory.systemTemp.createTempSync('surat_scan');
+    diunggah = [];
+    dihapus = [];
+    addTearDown(() => tmp.deleteSync(recursive: true));
     UserManager()
       ..userId = 'admin1'
       ..userNama = 'Sekretaris'
@@ -147,6 +171,65 @@ void main() {
     });
   });
 
+  group('scan surat', () {
+    Future<String> keluarBaru(SuratRepository r) async =>
+        (await r.ambilNomor(tanggal: DateTime(2026, 12, 7), jenis: 'UND', perihal: 'Undangan', tujuan: '', uid: 'admin1', namaPembuat: 'Sek')).id;
+
+    test('scan foto dan PDF diunggah ke folder surat itu dan dicatat', () async {
+      final r = SuratRepository(db, siloam);
+      final id = await keluarBaru(r);
+      expect(await r.tambahLampiran('surat_keluar', id, [jpg('a.jpg'), pdf('b.pdf')], 'admin1', fakeIo()), 2);
+      expect(diunggah.length, 2);
+      expect(diunggah[0], matches(RegExp(r'^surat/jemaat/C1/surat_keluar/' + id + r'/\d+_1\.jpg image/jpeg$')));
+      expect(diunggah[1], endsWith('_2.pdf application/pdf'));
+      final l = LampiranSurat.dari((await r.keluar.doc(id).get()).data()!['lampiran']);
+      expect(l.map((e) => e.tipe), ['image/jpeg', 'application/pdf']);
+      expect(l.first.url, startsWith('https://storage.test/'));
+      final d = (await r.keluar.doc(id).get()).data()!;
+      expect(d['nomor'], '01/SU-BPJ/GKII/XII/2026', reason: 'nomor tidak berubah');
+    });
+
+    test('surat masuk daerah memakai folder daerah', () async {
+      final r = SuratRepository(db, const SuratScope.daerah('Belitang'));
+      final m = await r.catatMasuk(diterima: DateTime(2026, 12, 7), nomorSurat: '1/X', pengirim: 'BPP', perihal: 'Edaran', uid: 'bpd', namaPembuat: 'B');
+      await r.tambahLampiran('surat_masuk', m.id, [jpg('a.jpg')], 'bpd', fakeIo());
+      expect(diunggah.single, startsWith('surat/daerah/belitang/surat_masuk/${m.id}/'));
+    });
+
+    test('berkas yang bukan foto/PDF ditolak', () async {
+      final r = SuratRepository(db, siloam);
+      final id = await keluarBaru(r);
+      await expectLater(r.tambahLampiran('surat_keluar', id, [berkas('x.txt', 'halo'.codeUnits)], 'admin1', fakeIo()), throwsStateError);
+      expect(diunggah, isEmpty);
+    });
+
+    test('koneksi putus di tengah: halaman yang sudah terunggah tetap tercatat', () async {
+      final r = SuratRepository(db, siloam);
+      final id = await keluarBaru(r);
+      await expectLater(r.tambahLampiran('surat_keluar', id, [jpg('1.jpg'), jpg('2.jpg'), jpg('3.jpg')], 'admin1', fakeIo(gagalKe: 2)), throwsStateError);
+      expect(LampiranSurat.dari((await r.keluar.doc(id).get()).data()!['lampiran']).length, 2);
+    });
+
+    test('paling banyak 20 halaman per surat', () async {
+      final r = SuratRepository(db, siloam);
+      final id = await keluarBaru(r);
+      await r.tambahLampiran('surat_keluar', id, [for (var i = 0; i < 19; i++) jpg('$i.jpg')], 'admin1', fakeIo());
+      await expectLater(r.tambahLampiran('surat_keluar', id, [jpg('a.jpg'), jpg('b.jpg')], 'admin1', fakeIo()), throwsStateError);
+      expect(await r.tambahLampiran('surat_keluar', id, [jpg('c.jpg')], 'admin1', fakeIo()), 1);
+    });
+
+    test('hapus satu halaman scan: catatan dan berkasnya hilang, surat tetap', () async {
+      final r = SuratRepository(db, siloam);
+      final id = await keluarBaru(r);
+      await r.tambahLampiran('surat_keluar', id, [jpg('a.jpg'), jpg('b.jpg')], 'admin1', fakeIo());
+      final l = LampiranSurat.dari((await r.keluar.doc(id).get()).data()!['lampiran']);
+      await r.hapusLampiran('surat_keluar', id, l.first, 'admin1', fakeIo());
+      final sisa = LampiranSurat.dari((await r.keluar.doc(id).get()).data()!['lampiran']);
+      expect(sisa.map((e) => e.path), [l.last.path]);
+      expect(dihapus, [l.first.path]);
+    });
+  });
+
   test('pencarian: nomor, perihal, tujuan, semua kata', () {
     final d = {'nomor': '12/SU-BPJ/GKII/XII/2026', 'perihal': 'Undangan Ibadah Natal', 'tujuan': 'BPD Belitang', 'jenis': 'UND', 'kode': 'SU'};
     expect(suratCocok(d, ''), isTrue);
@@ -181,11 +264,11 @@ void main() {
   });
 
   group('halaman Surat', () {
-    Future<void> pump(WidgetTester t) async {
+    Future<void> pump(WidgetTester t, {SuratLampiranIo? io}) async {
       t.view.physicalSize = const Size(1080, 2200);
       t.view.devicePixelRatio = 2.5;
       addTearDown(t.view.reset);
-      await t.pumpWidget(MaterialApp(home: SuratPage(scope: siloam, db: db, now: () => DateTime(2026, 12, 7))));
+      await t.pumpWidget(MaterialApp(home: SuratPage(scope: siloam, db: db, now: () => DateTime(2026, 12, 7), lampiranIo: io ?? fakeIo())));
       await t.pumpAndSettle();
     }
 
@@ -263,6 +346,80 @@ void main() {
       await t.tap(find.byKey(const Key('simpanSurat')));
       await t.pumpAndSettle();
       expect(find.text('01/SK-BPJ/GKII/XII/2026'), findsWidgets);
+    });
+
+    testWidgets('catat surat masuk dengan scan, lalu lihat di detail', (t) async {
+      await pump(t);
+      await t.tap(find.text('SURAT MASUK'));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('suratTambah')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('scanPindai')), findsOneWidget);
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('scanPindai')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pump();
+      await t.runAsync(() async {
+        await t.tap(find.byKey(const Key('scanPilih')));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await t.pump();
+      expect(find.text('3 halaman/berkas, diunggah saat disimpan.'), findsOneWidget);
+      await t.tap(find.byKey(const Key('scanBuang0')));
+      await t.pump();
+      expect(find.text('2 halaman/berkas, diunggah saat disimpan.'), findsOneWidget);
+      await t.enterText(find.byKey(const Key('pengirimField')), 'BPD Ketungau');
+      await t.enterText(find.byKey(const Key('perihalMasukField')), 'Pedoman penomoran surat');
+      await t.ensureVisible(find.byKey(const Key('simpanMasuk')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('simpanMasuk')));
+      // Saving mixes Firestore (fake clock) and reading the scan files (real IO).
+      for (var i = 0; i < 200; i++) {
+        await t.pump(const Duration(milliseconds: 10));
+        final docs = await t.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          return (await db.collection('churches/C1/surat_masuk').get()).docs;
+        });
+        if (docs != null && docs.isNotEmpty && LampiranSurat.dari(docs.single.data()['lampiran']).length == 2) break;
+      }
+      await t.pumpAndSettle();
+      expect(diunggah.length, 2);
+      final d = (await db.collection('churches/C1/surat_masuk').get()).docs.single.data();
+      expect(LampiranSurat.dari(d['lampiran']).map((e) => e.tipe), ['image/jpeg', 'application/pdf']);
+
+      await t.tap(find.text('Pedoman penomoran surat'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('lampiranGaleri')), findsOneWidget);
+      await t.tap(find.byKey(const Key('lampiran1')));
+      await t.pumpAndSettle();
+      expect(find.text('Agenda 1 · 2/2'), findsOneWidget);
+      expect(find.byKey(const Key('lampiranBukaPdf')), findsOneWidget);
+      await t.tap(find.byKey(const Key('lampiranHapus')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('lampiranHapusOk')));
+      await t.pumpAndSettle();
+      final sisa = LampiranSurat.dari((await db.collection('churches/C1/surat_masuk').get()).docs.single.data()['lampiran']);
+      expect(sisa.single.tipe, 'image/jpeg');
+      expect(dihapus.single, endsWith('.pdf'));
+    });
+
+    testWidgets('di komputer (tanpa kamera) hanya ada pilih scan', (t) async {
+      await pump(t, io: fakeIo(bisaPindai: false));
+      await t.tap(find.byKey(const Key('suratTambah')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('scanPindai')), findsNothing);
+      expect(find.text('Pilih scan (foto/PDF)'), findsOneWidget);
+    });
+
+    testWidgets('detail surat tanpa scan', (t) async {
+      await SuratRepository(db, siloam)
+          .ambilNomor(tanggal: DateTime(2026, 12, 7), jenis: 'UND', perihal: 'Undangan Natal', tujuan: '', uid: 'admin1', namaPembuat: 'Sek');
+      await pump(t);
+      await t.tap(find.text('01/SU-BPJ/GKII/XII/2026'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('lampiranKosong')), findsOneWidget);
+      expect(find.byKey(const Key('suratTambahScan')), findsOneWidget);
     });
 
     testWidgets('jemaat biasa tidak bisa membuka menu Surat', (t) async {

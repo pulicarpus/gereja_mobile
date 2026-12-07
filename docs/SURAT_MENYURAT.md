@@ -40,103 +40,21 @@ churches/{churchId}/surat_nomor/pengaturan     {kodeUnit, pakaiKodeJenis}
 surat_daerah/{nama daerah huruf kecil}/...     (struktur yang sama)
 ```
 
-## Aturan keamanan Firestore (tempel di Firebase Console → Firestore → Rules)
-Tanpa aturan ini, keamanan hanya dijaga aplikasi. Tempel di dalam
-`match /databases/{database}/documents { ... }` dan sesuaikan jika nama fungsi bentrok.
+## Aturan keamanan Firestore
+File lengkap siap tempel: [`docs/firestore_rules_dengan_surat.rules`](firestore_rules_dengan_surat.rules)
+(Firebase Console → Firestore → Rules → ganti semua → Publish). Isinya = rules produksi
+yang dikirim Bos (7 Des 2026) dengan dua perubahan, ditandai `[SURAT]`:
 
-```
-function suratMe() {
-  return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-}
-function suratSuper() {
-  return request.auth != null && suratMe().get('role', '') == 'superadmin';
-}
-function suratAdminJemaat(churchId) {
-  return request.auth != null && (suratSuper() ||
-    (suratMe().get('role', '') == 'admin' && suratMe().get('churchId', '') == churchId));
-}
-function suratAdminDaerah(key) {
-  return request.auth != null && (suratSuper() ||
-    suratMe().get('adminDaerahArea', '').lower().trim() == key);
-}
-// Counter: hanya naik tepat 1 (atau dibuat mulai 1).
-function suratNaik(field) {
-  return resource == null
-    ? request.resource.data.get(field, 1) == 1
-    : request.resource.data.get(field, 0) == resource.data.get(field, 0) + 1
-      || request.resource.data.get(field, 0) == resource.data.get(field, 0);
-}
-function suratCounterOk() {
-  return suratNaik('keluar') && suratNaik('masuk')
-    && request.resource.data.keys().hasOnly(['keluar', 'masuk', 'tahun']);
-}
-// Surat keluar baru harus memakai nomor urut yang sama dengan counter sesudah transaksi.
-function suratKeluarBaruOk(counterPath) {
-  return request.resource.data.status == 'terbit'
-    && request.resource.data.dibuatOleh == request.auth.uid
-    && getAfter(counterPath).data.keluar == request.resource.data.urut;
-}
-function suratMasukBaruOk(counterPath) {
-  return request.resource.data.dibuatOleh == request.auth.uid
-    && getAfter(counterPath).data.masuk == request.resource.data.agenda;
-}
-// Nomor, urut, tahun, tanggal, pembuat tidak pernah berubah; surat BATAL terkunci.
-function suratKeluarUbahOk() {
-  return resource.data.status != 'batal'
-    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-      ['perihal', 'tujuan', 'keterangan', 'diubahOleh', 'diubahPada',
-       'status', 'alasanBatal', 'dibatalkanOleh', 'dibatalkanPada'])
-    && request.resource.data.status in ['terbit', 'batal'];
-}
-function suratMasukUbahOk() {
-  return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-      ['status', 'diubahOleh', 'diubahPada'])
-    && request.resource.data.status in ['baru', 'selesai'];
-}
+1. Wildcard `churches/{churchId}/{allPaths=**}` (semua subkoleksi gereja terbuka untuk
+   pengguna login) diganti `/{sub}/{rest=**}` dengan pengecualian `surat_keluar`,
+   `surat_masuk`, `surat_nomor`. Subkoleksi lain tetap seperti sebelumnya.
+2. Aturan surat jemaat (`churches/{id}/surat_*`) dan surat daerah (`surat_daerah/{daerah}/surat_*`):
+   hanya admin gereja itu / admin daerah itu / superadmin (akun tidak diblokir); penghitung
+   hanya naik 1; nomor urut surat harus sama dengan penghitung; nomor, urut, tahun, tanggal
+   dan pembuat tidak bisa diubah; surat BATAL terkunci; tidak ada yang bisa menghapus.
 
-match /churches/{churchId}/surat_nomor/{doc} {
-  allow read: if suratAdminJemaat(churchId);
-  allow write: if suratAdminJemaat(churchId) && (doc == 'pengaturan' || suratCounterOk());
-}
-match /churches/{churchId}/surat_keluar/{id} {
-  allow read: if suratAdminJemaat(churchId);
-  allow create: if suratAdminJemaat(churchId) && suratKeluarBaruOk(
-    /databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(string(request.resource.data.tahun)));
-  allow update: if suratAdminJemaat(churchId) && suratKeluarUbahOk();
-  allow delete: if false;
-}
-match /churches/{churchId}/surat_masuk/{id} {
-  allow read: if suratAdminJemaat(churchId);
-  allow create: if suratAdminJemaat(churchId) && suratMasukBaruOk(
-    /databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(string(request.resource.data.tahun)));
-  allow update: if suratAdminJemaat(churchId) && suratMasukUbahOk();
-  allow delete: if false;
-}
-
-match /surat_daerah/{key}/surat_nomor/{doc} {
-  allow read: if suratAdminDaerah(key);
-  allow write: if suratAdminDaerah(key) && (doc == 'pengaturan' || suratCounterOk());
-}
-match /surat_daerah/{key}/surat_keluar/{id} {
-  allow read: if suratAdminDaerah(key);
-  allow create: if suratAdminDaerah(key) && suratKeluarBaruOk(
-    /databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(string(request.resource.data.tahun)));
-  allow update: if suratAdminDaerah(key) && suratKeluarUbahOk();
-  allow delete: if false;
-}
-match /surat_daerah/{key}/surat_masuk/{id} {
-  allow read: if suratAdminDaerah(key);
-  allow create: if suratAdminDaerah(key) && suratMasukBaruOk(
-    /databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(string(request.resource.data.tahun)));
-  allow update: if suratAdminDaerah(key) && suratMasukUbahOk();
-  allow delete: if false;
-}
-```
-
-Catatan: jika rules produksi punya wildcard `match /churches/{id}/{document=**}` yang
-mengizinkan tulis semua, wildcard itu tetap berlaku bersama aturan di atas (Firestore
-mengizinkan jika salah satu aturan mengizinkan). Untuk perlindungan penuh, wildcard itu
-perlu dipersempit seperti kandidat di branch `security/firestore-compatibility`.
+Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 32/32 lulus,
+termasuk 3 tes bahwa perilaku lama (jadwal, dokumen gereja, data jemaat) tidak berubah.
 
 ## Tes
 `test/surat_test.dart` (16): format (pola 120/BPP-GKII/V/2010), urutan & reset tahunan,
@@ -146,8 +64,8 @@ hak akses (admin gereja sendiri/admin daerah sendiri/superadmin saja), dan alur 
 Seluruh suite: 219/219 lulus.
 
 ## Status
-IMPLEMENTED · HOST TESTED · DEVICE UNVERIFIED. Aturan Firestore di atas belum dipasang
-(perlu ditempel di Firebase Console) dan belum diuji di emulator Firestore.
+IMPLEMENTED · HOST TESTED (Flutter + Firestore Emulator) · DEVICE UNVERIFIED.
+Rules belum terpasang di produksi sampai ditempel di Firebase Console.
 
 ## Tahap berikutnya
 2. Lampiran scan surat (pemindai dokumen) + disposisi surat masuk dengan notifikasi.

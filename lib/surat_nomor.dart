@@ -1,18 +1,20 @@
 // Surat Masuk & Surat Keluar — penomoran dan buku agenda surat.
 //
-// Nomor mengikuti pedoman penomoran surat GKII (lampiran pedoman BPD
-// Ketungau, Agustus 2024):
+// Nomor mengikuti Peraturan GKII (Tahun 2002-2005) Pasal V "Penulisan Kode dan
+// Nomor Surat GKII", kategori pertama, contoh 01/SU-BPP/GKII/IX/2001, dan
+// pedoman BPD Ketungau (Agustus 2024):
 //   01/SK-BPJ/GKII/VIII/2024
-//   01 = nomor urut, SK = kode surat, BPJ = badan yang mengeluarkan surat,
-//   GKII = lembaga, VIII = bulan, 2024 = tahun.
+//   01 = nomor urut, SK = jenis/kode surat, BPJ = badan yang mengeluarkan surat,
+//   GKII = organisasi induk, VIII = bulan (Romawi), 2024 = tahun.
 // Kode surat:
 //   SKh = Surat Khusus (nikah, baptisan, persembahan anak, sertifikat, piagam)
 //   SK  = Surat Keputusan
 //   SU  = Surat Umum (undangan, pemberitahuan, permohonan, rekomendasi,
 //         himbauan, pengantar)
-// Badan: BPJ untuk jemaat, BPD untuk daerah. Nomor urut mulai lagi dari 01
-// setiap tahun; bawaannya terpisah per kode surat (SKh, SK, SU), dan lewat
-// Pengaturan bisa dibuat satu urutan untuk semua kode.
+// Badan: BPJ untuk jemaat, BPD untuk daerah.
+// Urutan (Pasal V ayat 2): nomor Surat Umum dan Surat Keputusan dibuat
+// berurut dalam satu urutan; Surat Khusus punya urutan sendiri. Nomor berlaku
+// satu tahun atau satu periode pelayanan (dipilih di Pengaturan).
 //
 // Nomor diambil di server dalam satu transaksi: dua admin yang menekan
 // "Ambil Nomor" bersamaan selalu mendapat nomor berbeda. Nomor yang sudah
@@ -85,16 +87,62 @@ class SuratScope {
       daerah ? db.collection('surat_daerah').doc(regionNameKey(id).replaceAll('/', '_')) : db.collection('churches').doc(id);
 }
 
+/// Cara menghitung nomor urut.
+const urutanSurat = <String, String>{
+  'peraturan': 'SU dan SK satu urutan, SKh sendiri (Peraturan GKII Pasal V)',
+  'perKode': 'SKh, SK dan SU masing-masing sendiri',
+  'semua': 'Satu urutan untuk semua surat keluar',
+};
+
 class SuratPengaturan {
   final String badan;
   final String lembaga;
 
-  /// true: SKh, SK dan SU masing-masing punya nomor urut sendiri (bawaan).
-  /// false: satu nomor urut untuk semua surat keluar.
-  final bool urutPerKode;
-  const SuratPengaturan({required this.badan, this.lembaga = 'GKII', this.urutPerKode = true});
+  /// Kunci dari [urutanSurat].
+  final String urutan;
+
+  /// Nomor berlaku satu periode pelayanan (true) atau satu tahun (false).
+  final bool perPeriode;
+  final int? periodeMulai, periodeSelesai;
+  const SuratPengaturan({
+    required this.badan,
+    this.lembaga = 'GKII',
+    this.urutan = 'peraturan',
+    this.perPeriode = false,
+    this.periodeMulai,
+    this.periodeSelesai,
+  });
 
   String contoh(String kode, DateTime t, {int urut = 1}) => formatNomorSurat(urut: urut, kode: kode, badan: badan, lembaga: lembaga, tanggal: t);
+
+  /// Penghitung yang dipakai surat dengan kode ini.
+  String penghitung(String kode) => switch (urutan) {
+        'perKode' => kode,
+        'semua' => 'keluar',
+        _ => kode == 'SKh' ? 'SKh' : 'keluar',
+      };
+
+  /// Masalah pada periode, atau null bila baik.
+  String? get salahPeriode {
+    if (!perPeriode) return null;
+    final a = periodeMulai, b = periodeSelesai;
+    if (a == null || b == null || a < 1900 || b > 2200) return 'Isi tahun awal dan akhir periode pelayanan.';
+    if (b < a || b - a > 9) return 'Periode pelayanan tidak masuk akal ($a–$b).';
+    return null;
+  }
+
+  /// Dokumen penghitung (buku nomor) untuk surat bertanggal [t].
+  String buku(DateTime t) {
+    if (!perPeriode) return '${t.year}';
+    final salah = salahPeriode;
+    if (salah != null) throw StateError(salah);
+    if (t.year < periodeMulai! || t.year > periodeSelesai!) {
+      throw StateError('Tanggal surat di luar periode pelayanan $periodeMulai–$periodeSelesai. Perbarui periode di Pengaturan nomor surat.');
+    }
+    return 'P$periodeMulai-$periodeSelesai';
+  }
+
+  String labelBuku(DateTime t) => perPeriode ? 'periode $periodeMulai–$periodeSelesai' : 'tahun ${t.year}';
 }
 
 class SuratRepository {
@@ -122,26 +170,36 @@ class SuratRepository {
     final d = (await _pengaturan.get()).data() ?? const {};
     final badan = bersihkanKode('${d['badan'] ?? ''}');
     final lembaga = bersihkanKode('${d['lembaga'] ?? ''}');
+    final urutan = '${d['urutan'] ?? ''}';
     return SuratPengaturan(
       badan: badan.isEmpty ? scope.badan : badan,
       lembaga: lembaga.isEmpty ? 'GKII' : lembaga,
-      urutPerKode: d['urutPerKode'] != false,
+      urutan: urutanSurat.containsKey(urutan) ? urutan : 'peraturan',
+      perPeriode: d['berlaku'] == 'periode',
+      periodeMulai: (d['periodeMulai'] as num?)?.toInt(),
+      periodeSelesai: (d['periodeSelesai'] as num?)?.toInt(),
     );
   }
 
   Future<void> simpanPengaturan(SuratPengaturan p, String uid) async {
     final badan = bersihkanKode(p.badan), lembaga = bersihkanKode(p.lembaga);
     if (badan.isEmpty || lembaga.isEmpty) throw ArgumentError('Kode badan dan lembaga wajib diisi');
+    if (!urutanSurat.containsKey(p.urutan)) throw ArgumentError.value(p.urutan, 'urutan');
+    final salah = p.salahPeriode;
+    if (salah != null) throw ArgumentError(salah);
     await _pengaturan.set({
       'badan': badan,
       'lembaga': lembaga,
-      'urutPerKode': p.urutPerKode,
+      'urutan': p.urutan,
+      'berlaku': p.perPeriode ? 'periode' : 'tahun',
+      'periodeMulai': p.perPeriode ? p.periodeMulai : null,
+      'periodeSelesai': p.perPeriode ? p.periodeSelesai : null,
       'diubahOleh': uid,
       'diubahPada': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
 
-  /// Takes the next number of [tanggal]'s year and saves the letter, atomically.
+  /// Takes the next number (of the year or service period of [tanggal]) and saves the letter, atomically.
   Future<({String id, String nomor})> ambilNomor({
     required DateTime tanggal,
     required String jenis,
@@ -154,19 +212,24 @@ class SuratRepository {
     if (perihal.trim().isEmpty) throw ArgumentError('Perihal wajib diisi');
     final p = await pengaturan();
     final kode = kodeSuratUntuk(jenis);
-    // Field penghitung: per kode surat (SKh/SK/SU) atau satu untuk semua ('keluar').
-    final urutan = p.urutPerKode ? kode : 'keluar';
+    final urutan = p.penghitung(kode);
+    final buku = p.buku(tanggal);
     final ref = keluar.doc();
-    final counter = _counter(tanggal.year);
+    final counter = _root.collection('surat_nomor').doc(buku);
     final nomor = await _berurutan(() => db.runTransaction((tx) async {
           final c = await tx.get(counter);
           final urut = ((c.data()?[urutan] as num?)?.toInt() ?? 0) + 1;
           final nomor = p.contoh(kode, tanggal, urut: urut);
-          tx.set(counter, {...?c.data(), urutan: urut, 'tahun': tanggal.year});
+          tx.set(counter, {
+            ...?c.data(),
+            urutan: urut,
+            if (p.perPeriode) 'periode': '${p.periodeMulai}-${p.periodeSelesai}' else 'tahun': tanggal.year,
+          });
           tx.set(ref, {
             'nomor': nomor,
             'urut': urut,
             'urutan': urutan,
+            'buku': buku,
             'kode': kode,
             'tahun': tanggal.year,
             'tanggal': Timestamp.fromDate(DateTime(tanggal.year, tanggal.month, tanggal.day)),

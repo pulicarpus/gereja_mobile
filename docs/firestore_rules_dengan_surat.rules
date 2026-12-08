@@ -180,14 +180,14 @@ service cloud.firestore {
       match /surat_keluar/{id} {
         allow read: if suratAdminJemaat(churchId);
         allow create: if suratAdminJemaat(churchId)
-          && suratKeluarBaruOk(/databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(string(request.resource.data.tahun)));
+          && suratKeluarBaruOk(/databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(suratBuku()));
         allow update: if suratAdminJemaat(churchId) && suratKeluarUbahOk();
         allow delete: if false;
       }
       match /surat_masuk/{id} {
         allow read: if suratAdminJemaat(churchId);
         allow create: if suratAdminJemaat(churchId)
-          && suratMasukBaruOk(/databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(string(request.resource.data.tahun)));
+          && suratMasukBaruOk(/databases/$(database)/documents/churches/$(churchId)/surat_nomor/$(suratBuku()));
         allow update: if suratAdminJemaat(churchId) && suratMasukUbahOk();
         allow delete: if false;
       }
@@ -347,13 +347,25 @@ service cloud.firestore {
           || request.resource.data.get(field, 0) == resource.data.get(field, 0));
     }
     function suratCounterOk() {
-      return request.resource.data.keys().hasOnly(['keluar', 'masuk', 'tahun', 'SKh', 'SK', 'SU'])
+      return request.resource.data.keys().hasOnly(['keluar', 'masuk', 'tahun', 'periode', 'SKh', 'SK', 'SU'])
         && suratNaik('keluar') && suratNaik('masuk')
         && suratNaik('SKh') && suratNaik('SK') && suratNaik('SU');
+    }
+    // Buku nomor (dokumen penghitung): tahun surat, atau periode pelayanan "P2023-2026"
+    // (Peraturan GKII Pasal V ayat 2a). Surat lama tanpa field buku memakai tahunnya.
+    function suratBuku() {
+      return request.resource.data.get('buku', string(request.resource.data.tahun));
+    }
+    function suratBukuOk() {
+      return suratBuku() == string(request.resource.data.tahun)
+        || (suratBuku().matches('P[0-9]{4}-[0-9]{4}')
+          && int(suratBuku()[1:5]) <= request.resource.data.tahun
+          && request.resource.data.tahun <= int(suratBuku()[6:10]));
     }
     // Surat baru harus memakai nomor urut yang sama dengan penghitung sesudah transaksi.
     function suratKeluarBaruOk(counterPath) {
       return request.resource.data.tahun is int
+        && suratBukuOk()
         && request.resource.data.urut is int
         && request.resource.data.nomor is string
         && request.resource.data.status == 'terbit'
@@ -366,6 +378,7 @@ service cloud.firestore {
     }
     function suratMasukBaruOk(counterPath) {
       return request.resource.data.tahun is int
+        && suratBukuOk()
         && request.resource.data.agenda is int
         && request.resource.data.status == 'baru'
         && request.resource.data.dibuatOleh == request.auth.uid
@@ -401,14 +414,14 @@ service cloud.firestore {
     match /surat_daerah/{key}/surat_keluar/{id} {
       allow read: if suratAdminDaerah(key);
       allow create: if suratAdminDaerah(key)
-        && suratKeluarBaruOk(/databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(string(request.resource.data.tahun)));
+        && suratKeluarBaruOk(/databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(suratBuku()));
       allow update: if suratAdminDaerah(key) && suratKeluarUbahOk();
       allow delete: if false;
     }
     match /surat_daerah/{key}/surat_masuk/{id} {
       allow read: if suratAdminDaerah(key);
       allow create: if suratAdminDaerah(key)
-        && suratMasukBaruOk(/databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(string(request.resource.data.tahun)));
+        && suratMasukBaruOk(/databases/$(database)/documents/surat_daerah/$(key)/surat_nomor/$(suratBuku()));
       allow update: if suratAdminDaerah(key) && suratMasukUbahOk();
       allow delete: if false;
     }

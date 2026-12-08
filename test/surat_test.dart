@@ -47,7 +47,7 @@ void main() {
       ..adminDaerahArea = null;
   });
 
-  group('format nomor (pedoman GKII: 01/SK-BPJ/GKII/VIII/2024)', () {
+  group('format nomor (Peraturan GKII Pasal V: 01/SU-BPP/GKII/IX/2001)', () {
     test('bulan Romawi', () {
       expect([1, 4, 9, 12].map(bulanRomawi), ['I', 'IV', 'IX', 'XII']);
       expect(() => bulanRomawi(13), throwsArgumentError);
@@ -59,6 +59,7 @@ void main() {
       expect(formatNomorSurat(urut: 1, kode: 'SK', badan: 'BPJ', tanggal: t), '01/SK-BPJ/GKII/VIII/2024');
       expect(formatNomorSurat(urut: 1, kode: 'SU', badan: 'BPJ', tanggal: t), '01/SU-BPJ/GKII/VIII/2024');
       expect(formatNomorSurat(urut: 139, kode: 'SK', badan: 'BPD', tanggal: DateTime(2019, 4)), '139/SK-BPD/GKII/IV/2019');
+      expect(formatNomorSurat(urut: 1, kode: 'SU', badan: 'BPP', tanggal: DateTime(2001, 9)), '01/SU-BPP/GKII/IX/2001', reason: 'contoh Peraturan GKII');
     });
 
     test('jenis surat masuk ke kode yang benar', () {
@@ -83,27 +84,53 @@ void main() {
     Future<String> ambil(SuratRepository r, DateTime t, {String jenis = 'UND', String perihal = 'Undangan rapat'}) async =>
         (await r.ambilNomor(tanggal: t, jenis: jenis, perihal: perihal, tujuan: 'Jemaat', uid: 'admin1', namaPembuat: 'Sek')).nomor;
 
-    test('berurutan per kode, mulai lagi dari 01 setiap tahun', () async {
+    test('Peraturan GKII Pasal V: SU dan SK satu urutan, SKh sendiri; mulai lagi tiap tahun', () async {
       final r = SuratRepository(db, siloam);
       expect(await ambil(r, DateTime(2026, 11, 30)), '01/SU-BPJ/GKII/XI/2026');
       expect(await ambil(r, DateTime(2026, 12, 7)), '02/SU-BPJ/GKII/XII/2026');
-      expect(await ambil(r, DateTime(2026, 12, 7), jenis: 'SK'), '01/SK-BPJ/GKII/XII/2026');
+      expect(await ambil(r, DateTime(2026, 12, 7), jenis: 'SK'), '03/SK-BPJ/GKII/XII/2026');
       expect(await ambil(r, DateTime(2026, 12, 7), jenis: 'BAPTIS'), '01/SKh-BPJ/GKII/XII/2026');
       expect(await ambil(r, DateTime(2026, 12, 8), jenis: 'NIKAH'), '02/SKh-BPJ/GKII/XII/2026');
       expect(await ambil(r, DateTime(2027, 1, 2)), '01/SU-BPJ/GKII/I/2027');
-      expect(await ambil(r, DateTime(2026, 12, 31), jenis: 'PMH'), '03/SU-BPJ/GKII/XII/2026');
+      expect(await ambil(r, DateTime(2026, 12, 31), jenis: 'PMH'), '04/SU-BPJ/GKII/XII/2026');
       final d = (await db.collection('churches/C1/surat_keluar').get()).docs.map((e) => e.data()).toList();
       expect(d.length, 7);
       expect(d.every((x) => x['status'] == 'terbit' && x['dibuatOleh'] == 'admin1'), isTrue);
-      expect((await db.doc('churches/C1/surat_nomor/2026').get()).data(), {'SU': 3, 'SK': 1, 'SKh': 2, 'tahun': 2026});
+      expect((await db.doc('churches/C1/surat_nomor/2026').get()).data(), {'keluar': 4, 'SKh': 2, 'tahun': 2026});
     });
 
-    test('pengaturan: satu urutan untuk semua kode', () async {
+    test('pengaturan: SKh, SK, SU masing-masing sendiri', () async {
       final r = SuratRepository(db, siloam);
-      await r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', urutPerKode: false), 'admin1');
+      await r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', urutan: 'perKode'), 'admin1');
+      expect(await ambil(r, DateTime(2026, 12, 1)), '01/SU-BPJ/GKII/XII/2026');
+      expect(await ambil(r, DateTime(2026, 12, 2), jenis: 'SK'), '01/SK-BPJ/GKII/XII/2026');
+      expect(await ambil(r, DateTime(2026, 12, 3)), '02/SU-BPJ/GKII/XII/2026');
+    });
+
+    test('pengaturan: satu urutan untuk semua', () async {
+      final r = SuratRepository(db, siloam);
+      await r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', urutan: 'semua'), 'admin1');
       expect(await ambil(r, DateTime(2026, 12, 1)), '01/SU-BPJ/GKII/XII/2026');
       expect(await ambil(r, DateTime(2026, 12, 2), jenis: 'SK'), '02/SK-BPJ/GKII/XII/2026');
       expect(await ambil(r, DateTime(2026, 12, 3), jenis: 'PIAGAM'), '03/SKh-BPJ/GKII/XII/2026');
+    });
+
+    test('Pasal V ayat 2a: nomor berlaku satu periode pelayanan', () async {
+      final r = SuratRepository(db, siloam);
+      await expectLater(
+          r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', perPeriode: true, periodeMulai: 2026, periodeSelesai: 2024), 'admin1'),
+          throwsArgumentError);
+      await r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', perPeriode: true, periodeMulai: 2025, periodeSelesai: 2028), 'admin1');
+      expect(await ambil(r, DateTime(2026, 12, 1)), '01/SU-BPJ/GKII/XII/2026');
+      expect(await ambil(r, DateTime(2027, 1, 5)), '02/SU-BPJ/GKII/I/2027', reason: 'tidak mulai lagi di tahun baru');
+      expect(await ambil(r, DateTime(2027, 2, 1), jenis: 'SK'), '03/SK-BPJ/GKII/II/2027');
+      await expectLater(ambil(r, DateTime(2029, 1, 1)), throwsStateError, reason: 'di luar periode');
+      expect((await db.doc('churches/C1/surat_nomor/P2025-2028').get()).data(), {'keluar': 3, 'periode': '2025-2028'});
+      final d = (await db.collection('churches/C1/surat_keluar').get()).docs.map((e) => e.data()).toList();
+      expect(d.map((x) => x['buku']).toSet(), {'P2025-2028'});
+      expect(d.map((x) => x['tahun']).toSet(), {2026, 2027}, reason: 'buku agenda tetap dikelompokkan per tahun');
+      await r.simpanPengaturan(const SuratPengaturan(badan: 'BPJ', perPeriode: true, periodeMulai: 2029, periodeSelesai: 2032), 'admin1');
+      expect(await ambil(r, DateTime(2029, 1, 1)), '01/SU-BPJ/GKII/I/2029', reason: 'periode baru mulai lagi dari 01');
     });
 
     test('beberapa admin bersamaan tetap mendapat nomor berbeda', () async {
@@ -165,7 +192,7 @@ void main() {
       expect(await catat(DateTime(2027, 1, 3)), 1);
       await ambil(r, DateTime(2026, 12, 9), jenis: 'SK');
       expect(await catat(DateTime(2026, 12, 9)), 3, reason: 'surat keluar tidak menghapus penghitung surat masuk');
-      expect((await db.doc('churches/C1/surat_nomor/2026').get()).data(), {'masuk': 3, 'SK': 1, 'tahun': 2026});
+      expect((await db.doc('churches/C1/surat_nomor/2026').get()).data(), {'masuk': 3, 'keluar': 1, 'tahun': 2026});
       await expectLater(
           r.catatMasuk(diterima: DateTime(2026), nomorSurat: '', pengirim: '', perihal: 'x', uid: 'a', namaPembuat: 'b'), throwsArgumentError);
     });
@@ -318,19 +345,35 @@ void main() {
       expect(find.text('Undangan Konferensi Daerah'), findsOneWidget);
     });
 
-    testWidgets('pengaturan menampilkan contoh nomor sesuai pedoman', (t) async {
+    testWidgets('pengaturan: contoh nomor sesuai Peraturan GKII, urutan, dan periode', (t) async {
       await pump(t);
       await t.tap(find.byKey(const Key('suratPengaturan')));
       await t.pumpAndSettle();
-      expect(find.text('01/SKh-BPJ/GKII/XII/2026'), findsOneWidget);
-      expect(find.text('01/SK-BPJ/GKII/XII/2026'), findsOneWidget);
       expect(find.text('01/SU-BPJ/GKII/XII/2026'), findsOneWidget);
-      await t.tap(find.byKey(const Key('urutPerKodeSwitch')));
+      expect(find.text('02/SK-BPJ/GKII/XII/2026'), findsOneWidget);
+      expect(find.text('01/SKh-BPJ/GKII/XII/2026'), findsOneWidget);
+      await t.tap(find.byKey(const Key('urutan_perKode')));
       await t.pumpAndSettle();
-      expect(find.text('Satu nomor urut untuk semua surat keluar'), findsOneWidget);
+      expect(find.text('01/SK-BPJ/GKII/XII/2026'), findsOneWidget);
+      await t.tap(find.byKey(const Key('urutan_peraturan')));
+      await t.ensureVisible(find.byKey(const Key('berlakuPeriode')));
+      await t.tap(find.byKey(const Key('berlakuPeriode')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const Key('periodeMulai')), '2027');
+      await t.enterText(find.byKey(const Key('periodeSelesai')), '2023');
+      await t.pump();
+      expect(find.byKey(const Key('periodeSalah')), findsOneWidget);
+      await t.enterText(find.byKey(const Key('periodeMulai')), '2023');
+      await t.enterText(find.byKey(const Key('periodeSelesai')), '2026');
+      await t.pump();
+      expect(find.byKey(const Key('periodeSalah')), findsNothing);
       await t.tap(find.byKey(const Key('pengaturanSimpan')));
       await t.pumpAndSettle();
-      expect((await db.doc('churches/C1/surat_nomor/pengaturan').get()).data()!['urutPerKode'], isFalse);
+      final d = (await db.doc('churches/C1/surat_nomor/pengaturan').get()).data()!;
+      expect([d['urutan'], d['berlaku'], d['periodeMulai'], d['periodeSelesai']], ['peraturan', 'periode', 2023, 2026]);
+      await t.tap(find.byKey(const Key('suratTambah')));
+      await t.pumpAndSettle();
+      expect(find.textContaining('nomor urut berikutnya periode 2023–2026'), findsOneWidget);
     });
 
     testWidgets('pilih jenis Surat Keputusan: pratinjau memakai kode SK', (t) async {

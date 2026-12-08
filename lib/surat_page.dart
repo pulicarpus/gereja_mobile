@@ -480,18 +480,40 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
     if (!mounted) return;
     final badan = TextEditingController(text: p.badan);
     final lembaga = TextEditingController(text: p.lembaga);
-    var perKode = p.urutPerKode;
+    final now = widget.now();
+    final mulai = TextEditingController(text: '${p.periodeMulai ?? now.year}');
+    final selesai = TextEditingController(text: '${p.periodeSelesai ?? now.year + 3}');
+    var urutan = p.urutan;
+    var perPeriode = p.perPeriode;
+    SuratPengaturan baca() {
+      final b = bersihkanKode(badan.text), l = bersihkanKode(lembaga.text);
+      return SuratPengaturan(
+        badan: b.isEmpty ? '?' : b,
+        lembaga: l.isEmpty ? '?' : l,
+        urutan: urutan,
+        perPeriode: perPeriode,
+        periodeMulai: int.tryParse(mulai.text.trim()),
+        periodeSelesai: int.tryParse(selesai.text.trim()),
+      );
+    }
+
     final simpan = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
-          final b = bersihkanKode(badan.text), l = bersihkanKode(lembaga.text);
-          final contoh = SuratPengaturan(badan: b.isEmpty ? '?' : b, lembaga: l.isEmpty ? '?' : l, urutPerKode: perKode);
+          final contoh = baca();
+          // Three letters in a row (SU, SK, SKh) show how the numbers run.
+          final hitung = <String, int>{};
+          final deret = [
+            for (final k in ['SU', 'SK', 'SKh']) contoh.contoh(k, now, urut: hitung.update(contoh.penghitung(k), (n) => n + 1, ifAbsent: () => 1)),
+          ];
+          final salah = contoh.salahPeriode;
           return AlertDialog(
             title: const Text('Format nomor surat'),
             content: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Mengikuti pedoman penomoran surat GKII.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                const Text('Mengikuti Peraturan GKII Pasal V (Penulisan Kode dan Nomor Surat GKII).',
+                    style: TextStyle(fontSize: 12, color: Colors.black54)),
                 TextField(
                   key: const Key('badanField'),
                   controller: badan,
@@ -503,38 +525,100 @@ class _SuratPageState extends State<SuratPage> with SingleTickerProviderStateMix
                   key: const Key('lembagaField'),
                   controller: lembaga,
                   textCapitalization: TextCapitalization.characters,
-                  decoration: const InputDecoration(labelText: 'Lembaga', helperText: 'Bawaan: GKII'),
+                  decoration: const InputDecoration(labelText: 'Organisasi induk', helperText: 'Bawaan: GKII'),
                   onChanged: (_) => set(() {}),
                 ),
-                SwitchListTile(
-                  key: const Key('urutPerKodeSwitch'),
-                  contentPadding: EdgeInsets.zero,
-                  value: perKode,
-                  title: const Text('Nomor urut terpisah per kode surat'),
-                  subtitle: Text(perKode ? 'SKh, SK dan SU masing-masing mulai dari 01' : 'Satu nomor urut untuk semua surat keluar'),
-                  onChanged: (v) => set(() => perKode = v),
+                const SizedBox(height: 12),
+                const Text('Nomor urut', style: TextStyle(fontWeight: FontWeight.bold)),
+                RadioGroup<String>(
+                  groupValue: urutan,
+                  onChanged: (v) => set(() => urutan = v!),
+                  child: Column(children: [
+                    for (final e in urutanSurat.entries)
+                      RadioListTile<String>(
+                        key: Key('urutan_${e.key}'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: e.key,
+                        title: Text(e.value, style: const TextStyle(fontSize: 13)),
+                      ),
+                  ]),
                 ),
-                const Text('Contoh nomor:', style: TextStyle(color: Colors.black54)),
-                for (final k in kodeSurat.keys)
-                  Text(contoh.contoh(k, widget.now()), key: Key('contohNomor$k'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const Text('Nomor berlaku untuk', style: TextStyle(fontWeight: FontWeight.bold)),
+                RadioGroup<bool>(
+                  groupValue: perPeriode,
+                  onChanged: (v) => set(() => perPeriode = v!),
+                  child: const Column(children: [
+                    RadioListTile<bool>(
+                        key: Key('berlakuTahun'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: false,
+                        title: Text('Satu tahun (mulai lagi dari 01 setiap Januari)', style: TextStyle(fontSize: 13))),
+                    RadioListTile<bool>(
+                        key: Key('berlakuPeriode'),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        value: true,
+                        title: Text('Satu periode pelayanan (mulai lagi dari 01 di periode baru)', style: TextStyle(fontSize: 13))),
+                  ]),
+                ),
+                if (perPeriode)
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('periodeMulai'),
+                        controller: mulai,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Periode dari tahun'),
+                        onChanged: (_) => set(() {}),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('periodeSelesai'),
+                        controller: selesai,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'sampai tahun'),
+                        onChanged: (_) => set(() {}),
+                      ),
+                    ),
+                  ]),
+                if (salah != null) Text(salah, key: const Key('periodeSalah'), style: const TextStyle(color: Colors.red, fontSize: 12)),
+                const SizedBox(height: 12),
+                const Text('Contoh tiga surat berturut-turut (Umum, Keputusan, Khusus):', style: TextStyle(color: Colors.black54)),
+                for (var i = 0; i < deret.length; i++)
+                  Text(deret[i], key: Key('contohNomor$i'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 8),
-                const Text('SKh = Surat Khusus (nikah, baptisan, persembahan anak, sertifikat, piagam) · SK = Surat Keputusan · '
-                    'SU = Surat Umum (undangan, pemberitahuan, permohonan, rekomendasi, himbauan, pengantar).\n'
-                    'Nomor urut mulai lagi dari 01 setiap tahun. Perubahan hanya berlaku untuk nomor berikutnya.',
+                const Text('SU = Surat Umum (undangan, pemberitahuan, permohonan, rekomendasi, himbauan, pengantar) · SK = Surat Keputusan · '
+                    'SKh = Surat Khusus (nikah, baptisan, persembahan anak, sertifikat, piagam).\n'
+                    'Perubahan hanya berlaku untuk nomor berikutnya.',
                     style: TextStyle(fontSize: 12, color: Colors.black54)),
               ]),
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Batal')),
-              FilledButton(key: const Key('pengaturanSimpan'), onPressed: () => Navigator.pop(c, true), child: const Text('Simpan')),
+              FilledButton(key: const Key('pengaturanSimpan'), onPressed: salah == null ? () => Navigator.pop(c, true) : null, child: const Text('Simpan')),
             ],
           );
         },
       ),
     );
     if (simpan == true && mounted) {
+      final p = baca();
       await _jalan(
-          () => repo.simpanPengaturan(SuratPengaturan(badan: badan.text, lembaga: lembaga.text, urutPerKode: perKode), uid), 'Format nomor disimpan');
+          () => repo.simpanPengaturan(
+              SuratPengaturan(
+                badan: badan.text,
+                lembaga: lembaga.text,
+                urutan: p.urutan,
+                perPeriode: p.perPeriode,
+                periodeMulai: p.periodeMulai,
+                periodeSelesai: p.periodeSelesai,
+              ),
+              uid),
+          'Format nomor disimpan');
     }
   }
 
@@ -688,7 +772,7 @@ class _FormKeluarState extends State<_FormKeluar> {
             decoration: BoxDecoration(color: Colors.indigo.shade50, borderRadius: BorderRadius.circular(12)),
             child: Text(
               'Nomor akan berbentuk:\n${p.contoh(kodeSuratUntuk(jenis), tanggal, urut: 0).replaceFirst('00', '##')}\n'
-              '## = nomor urut ${p.urutPerKode ? '${kodeSuratUntuk(jenis)} ' : ''}berikutnya tahun ${tanggal.year}, diberikan saat disimpan.',
+              '## = nomor urut berikutnya ${p.labelBuku(tanggal)}, diberikan saat disimpan.',
               key: const Key('pratinjauNomor'),
             ),
           ),

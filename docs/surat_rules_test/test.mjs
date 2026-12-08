@@ -33,16 +33,17 @@ const db = (uid) => env.authenticatedContext(uid).firestore();
 
 // Same writes as SuratRepository.ambilNomor / catatMasuk.
 function ambil(d, root, tahun = 2026, opts = {}) {
-  const counter = d.doc(`${root}/surat_nomor/${tahun}`);
+  const buku = opts.buku ?? String(tahun);
+  const counter = d.doc(`${root}/surat_nomor/${buku}`);
   const ref = d.collection(`${root}/surat_keluar`).doc(opts.id ?? undefined);
   const urutan = opts.urutan ?? 'SU', kode = urutan === 'keluar' ? 'SU' : urutan;
   return d.runTransaction(async (tx) => {
     const c = await tx.get(counter);
     const lama = c.exists ? c.data() : {};
     const urut = (lama[urutan] ?? 0) + 1;
-    tx.set(counter, { ...lama, [urutan]: urut + (opts.lompat ?? 0), tahun });
+    tx.set(counter, { ...lama, [urutan]: urut + (opts.lompat ?? 0), ...(opts.buku ? { periode: buku.slice(1) } : { tahun }) });
     tx.set(ref, { nomor: `${String(urut).padStart(2, '0')}/${kode}-BPJ/GKII/XII/${tahun}`, urut: urut + (opts.urutSalah ?? 0), tahun,
-      urutan: opts.urutanDicatat ?? urutan, kode,
+      urutan: opts.urutanDicatat ?? urutan, kode, ...(opts.buku ? { buku } : {}),
       tanggal: new Date(), jenis: 'UND', perihal: 'Undangan', tujuan: '', keterangan: '', status: 'terbit',
       dibuatOleh: opts.pembuat ?? d._uid, namaPembuat: 'x', dibuatPada: FV.serverTimestamp() });
     return ref.id;
@@ -86,6 +87,17 @@ await t('[pedoman] satu urutan untuk semua (pengaturan)', () => assertSucceeds(a
 await t('[pedoman] penghitung SK tidak boleh melompat', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'SK', lompat: 3 })));
 await t('[pedoman] urut harus cocok dengan penghitung yang dipakai', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'SK', urutanDicatat: 'SU' })));
 await t('[pedoman] penghitung asing ditolak', () => assertFails(ambil(as('admin1'), C1, 2026, { urutan: 'XYZ' })));
+await t('[periode] nomor satu periode pelayanan (P2025-2028)', async () => {
+  await assertSucceeds(ambil(as('admin1'), C1, 2026, { buku: 'P2025-2028', urutan: 'keluar' }));
+  await assertSucceeds(ambil(as('admin1'), C1, 2027, { buku: 'P2025-2028', urutan: 'keluar' }));
+  await assertSucceeds(ambil(as('admin1'), C1, 2027, { buku: 'P2025-2028', urutan: 'SKh' }));
+});
+await t('[periode] tahun surat di luar periode ditolak', () => assertFails(ambil(as('admin1'), C1, 2030, { buku: 'P2025-2028', urutan: 'keluar' })));
+await t('[periode] buku asing ditolak', async () => {
+  await assertFails(ambil(as('admin1'), C1, 2026, { buku: 'pengaturan', urutan: 'keluar' }));
+  await assertFails(ambil(as('admin1'), C1, 2026, { buku: '2025', urutan: 'keluar' }));
+});
+await t('[periode] penghitung periode tidak boleh melompat', () => assertFails(ambil(as('admin1'), C1, 2026, { buku: 'P2025-2028', urutan: 'keluar', lompat: 2 })));
 await t('penghitung tidak boleh dihapus', () => assertFails(as('admin1').doc(`${C1}/surat_nomor/2026`).delete()));
 const id = await ambil(as('admin1'), C1);
 const doc = (u) => as(u).doc(`${C1}/surat_keluar/${id}`);
@@ -110,7 +122,7 @@ await t('[scan] admin tambah scan surat masuk; nomor agenda tetap terkunci', asy
   await assertFails(as('admin1').doc(`${C1}/surat_masuk/${m}`).update({ lampiran: scan(1), agenda: 99 }));
   await assertFails(as('admin2').doc(`${C1}/surat_masuk/${m}`).update({ lampiran: scan(1) }));
 });
-await t('pengaturan: admin boleh', () => assertSucceeds(as('admin1').doc(`${C1}/surat_nomor/pengaturan`).set({ badan: 'BPJ', lembaga: 'GKII', urutPerKode: true, diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }, { merge: true })));
+await t('pengaturan: admin boleh', () => assertSucceeds(as('admin1').doc(`${C1}/surat_nomor/pengaturan`).set({ badan: 'BPJ', lembaga: 'GKII', urutan: 'peraturan', berlaku: 'periode', periodeMulai: 2025, periodeSelesai: 2028, diubahOleh: 'admin1', diubahPada: FV.serverTimestamp() }, { merge: true })));
 await t('pengaturan: jemaat ditolak', () => assertFails(as('jemaat').doc(`${C1}/surat_nomor/pengaturan`).set({ kodeUnit: 'X' })));
 await t('surat masuk: tandai selesai boleh, ubah pengirim ditolak', async () => {
   const m = await masuk(as('admin1'), C1);

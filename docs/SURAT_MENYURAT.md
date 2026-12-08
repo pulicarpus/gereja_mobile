@@ -11,34 +11,44 @@ Branch `feat/surat-menyurat` (dari `feat/gkii-cast-notes-link`).
 Gembala, BPJ, pengurus dan jemaat biasa tidak melihat menunya; jika halaman dibuka paksa muncul "Menu Surat hanya untuk admin dan superadmin".
 
 ## Format nomor
-Mengikuti **pedoman penomoran surat GKII** (lampiran pedoman BPD Ketungau, contoh Agustus 2024,
-difoto Bos 27 Sep 2026):
+Dasar: **Peraturan Gereja Kemah Injil Indonesia (Tahun 2002–2005), Pasal V "Penulisan Kode dan
+Nomor Surat GKII"** (difoto Bos 8 Des 2026), dan lampiran pedoman BPD Ketungau (Agustus 2024).
+
+Pasal V ayat 1: elemen kode surat = nomor urut / jenis surat - nama badan (departemen/biro/
+komisi/seksi) / organisasi induk (GKII) / bulan (Romawi) / tahun. Kategori pertama:
 
 ```
-01/SK-BPJ/GKII/VIII/2024
-01 = nomor urut surat   SK = kode surat   BPJ = badan yang mengeluarkan surat
-GKII = lembaga          VIII = bulan surat dikeluarkan   2024 = tahun
+01/SU-BPP/GKII/IX/2001      (contoh Peraturan)
+01/SK-BPJ/GKII/VIII/2024    (contoh pedoman BPD Ketungau)
 ```
 
 | Kode | Arti | Jenis yang bisa dipilih |
 | --- | --- | --- |
-| SKh | Surat Khusus | Surat Nikah, Surat Baptisan, Surat Persembahan Anak, Sertifikat, Piagam |
-| SK | Surat Keputusan | Surat Keputusan |
 | SU | Surat Umum | Undangan, Pemberitahuan, Permohonan, Rekomendasi, Himbauan, Pengantar, Surat Umum lainnya |
+| SK | Surat Keputusan | Surat Keputusan |
+| SKh | Surat Khusus | Surat Nikah, Surat Baptisan, Surat Persembahan Anak, Sertifikat, Piagam |
 
-- Jemaat: `01/SU-BPJ/GKII/XII/2026`; daerah: `01/SK-BPD/GKII/XII/2026` (seperti SK BPD Malinau
-  `139/SK-BPD/GKII/Malinau/IV/2019`, tanpa nama daerah sesuai pedoman).
-- Nomor urut minimal 2 digit (01, 02, … 99, 100).
-- Pedoman tidak menyebut apakah urutan terpisah per kode. **Bawaan: terpisah per kode**
-  (SKh, SK, SU masing-masing mulai 01, seperti contoh di pedoman yang semuanya 01). Di
-  ⚙ Pengaturan bisa diganti menjadi satu urutan untuk semua surat keluar.
-- ⚙ Pengaturan juga bisa mengganti kode badan (bawaan BPJ/BPD) dan lembaga (bawaan GKII).
-  Perubahan hanya berlaku untuk nomor berikutnya.
-- Mulai lagi dari 01 setiap 1 Januari. Bulan dan tahun mengikuti tanggal surat.
-- Surat yang sudah terbit dengan format lama tetap tersimpan dengan nomor lamanya.
+**Urutan (Pasal V ayat 2b):** nomor Surat Umum dan Surat Keputusan dibuat berurut dalam satu
+urutan; Surat Khusus (dan surat berharga) dikecualikan → punya urutan sendiri. Ini bawaan
+aplikasi: `01/SU`, `02/SK`, `03/SU`, …, dan `01/SKh`, `02/SKh`, … Pilihan lain di ⚙ Pengaturan:
+masing-masing kode sendiri, atau satu urutan untuk semua.
 
-Riset sebelumnya (contoh nomor di web): BPP `120/BPP-GKII/V/2010`, BPW Kaltim
-`03/III-6/BPW-GKII-KT/I/2008`, BPJ Mazmur Temindung `002/II-a/BPJ/GKII/MTS/VIII/2018`.
+**Berlaku (Pasal V ayat 2a, pilih salah satu):** satu tahun (bawaan; mulai lagi dari 01 setiap
+1 Januari) atau satu periode pelayanan (isi tahun awal–akhir periode, mis. 2023–2026; nomor
+berjalan terus sampai periode berakhir, periode baru mulai lagi dari 01). Bulan dan tahun di
+nomor tetap mengikuti tanggal surat. Surat yang tanggalnya di luar periode ditolak sampai
+periode di Pengaturan diperbarui.
+
+- Badan bawaan: BPJ (jemaat), BPD (daerah); bisa diganti di Pengaturan (mis. kode komisi).
+- Nomor urut minimal 2 digit (01 … 99, 100).
+- Perubahan pengaturan hanya berlaku untuk nomor berikutnya; surat yang sudah terbit tetap.
+
+**Belum dibuat:** kategori kedua `01/I-1/BPP-GKII/IX/2001` (Romawi = kelompok surat dinas,
+angka = jenis surat). Daftar kodenya ada di **Lampiran 10** Peraturan, yang belum kami punya.
+
+Riset sebelumnya (contoh nomor di web): BPP `120/BPP-GKII/V/2010`, BPD Malinau
+`139/SK-BPD/GKII/Malinau/IV/2019`, BPW Kaltim `03/III-6/BPW-GKII-KT/I/2008` (pola kategori
+kedua), BPJ Mazmur Temindung `002/II-a/BPJ/GKII/MTS/VIII/2018`.
 
 ## Aturan
 - Nomor diambil dalam satu transaksi Firestore → tidak pernah dobel. Perlu internet.
@@ -76,9 +86,10 @@ Aturan Storage bersifat OR: jika rules Storage produksi punya aturan umum
 ```
 churches/{churchId}/surat_keluar/{id}
 churches/{churchId}/surat_masuk/{id}
-churches/{churchId}/surat_nomor/{tahun}        {SKh: n, SK: n, SU: n, keluar: n, masuk: n, tahun}
-churches/{churchId}/surat_nomor/pengaturan     {badan, lembaga, urutPerKode}
-surat_keluar: ... urut, urutan (SKh/SK/SU atau keluar), kode, jenis, lampiran[] ...
+churches/{churchId}/surat_nomor/{tahun}        {keluar: n (SU+SK), SKh: n, SK/SU: n (jika per kode), masuk: n, tahun}
+churches/{churchId}/surat_nomor/P{awal}-{akhir} {keluar, SKh, ..., periode}   (nomor per periode pelayanan)
+churches/{churchId}/surat_nomor/pengaturan     {badan, lembaga, urutan, berlaku, periodeMulai, periodeSelesai}
+surat_keluar: ... urut, urutan (penghitung), buku (tahun atau P2023-2026), kode, jenis, lampiran[] ...
 surat_masuk:  ... agenda, ..., lampiran[{url, path, nama, tipe, ukuran}]
 surat_daerah/{nama daerah huruf kecil}/...     (struktur yang sama)
 ```
@@ -114,8 +125,8 @@ yang dikirim Bos (7 Des 2026) dengan dua perubahan, ditandai `[SURAT]`:
    - **Chat daerah**: tulis hanya admin daerah itu dan superadmin (aplikasi hanya membaca).
    - **`pending_notifications`**: tertutup untuk aplikasi (hanya server/Cloud Functions).
 
-Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 91/91 lulus:
-40 tes surat (termasuk penghitung per kode SKh/SK/SU dan scan) + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
+Diuji di Firestore Emulator: `docs/surat_rules_test/` (`npm install && npm test`), 95/95 lulus:
+44 tes surat (termasuk urutan SU+SK, penghitung SKh, periode pelayanan, dan scan) + 51 tes keamanan, termasuk alur aplikasi yang harus tetap jalan (daftar akun,
 pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Amin).
 
 ## Tes
@@ -123,7 +134,7 @@ pilih gereja, Kelola Anggota, tautkan Profil, kelola jemaat/aset/lagu, kamus, Am
 nomor berbeda untuk pengambilan bersamaan, BATAL tidak dipakai ulang, ubah tidak mengubah
 nomor, pengaturan kode, urutan jemaat vs daerah terpisah, agenda surat masuk, pencarian,
 hak akses (admin gereja sendiri/admin daerah sendiri/superadmin saja), dan alur halaman.
-Sekarang 19 tes (format persis seperti pedoman, urutan per kode, satu urutan, surat masuk/keluar tidak saling menimpa penghitung). Ditambah 9 tes scan (unggah, folder daerah, tolak berkas bukan foto/PDF, putus di tengah, batas 20, hapus, alur form + detail, PC tanpa kamera). Seluruh suite: 231/231 lulus.
+Format persis seperti Peraturan dan pedoman, urutan SU+SK bersama dan SKh sendiri, per kode, satu urutan, periode pelayanan, surat masuk/keluar tidak saling menimpa penghitung. Ditambah 9 tes scan (unggah, folder daerah, tolak berkas bukan foto/PDF, putus di tengah, batas 20, hapus, alur form + detail, PC tanpa kamera). Seluruh suite: 233/233 lulus.
 
 ## Status
 IMPLEMENTED · HOST TESTED (Flutter + Firestore Emulator) · DEVICE UNVERIFIED.
